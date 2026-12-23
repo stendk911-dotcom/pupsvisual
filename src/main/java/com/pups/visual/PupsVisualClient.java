@@ -1,4 +1,4 @@
-[23.12.2026 20:49] BNT: package com.pups.visual;
+[23.12.2026 21:00] BNT: package com.pups.visual;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
@@ -101,7 +101,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (mx >= x + 6 && mx <= x + w - 6 && my >= ry && my <= ry + rowH) {
                 return true;
             }
-[23.12.2026 20:49] BNT: ry += rowH + 2;
+[23.12.2026 21:00] BNT: ry += rowH + 2;
             if (mx >= x + 6 && mx <= x + w - 6 && my >= ry && my <= ry + rowH) {
                 fullbright = !fullbright;
                 Minecraft mc = Minecraft.getInstance();
