@@ -45,9 +45,8 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double fastExpRadius = 8.0;
     public static int zoomFov = 35;
 
-    // Kill Aura settings
     public static double killAuraRange = 3.0;
-    public static int killAuraTargetMode = 0; // 0 All, 1 Players, 2 Mobs
+    public static int killAuraTargetMode = 0;
     public static double killAuraFov = 360.0;
     public static int killAuraCps = 12;
     public static boolean killAuraSwing = true;
@@ -97,9 +96,9 @@ public class PupsVisualClient implements ClientModInitializer {
 
             if (ON[3]) {
                 if (client.options != null) client.options.gamma().set(gammaValue);
-                    }
+            }
             if (ON[16]) {
-                if (client.options != null) client.options.fov().set(Integer.valueOf(zoomFov));
+            if (client.options != null) client.options.fov().set(Integer.valueOf(zoomFov));
             }
             if (ON[15]) {
                 Vec3 mv = client.player.getDeltaMovement();
@@ -195,7 +194,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 g.fill(cx, cy - sp - 4, cx + 1, cy - sp, col);
                 g.fill(cx, cy + sp, cx + 1, cy + sp + 4, col);
             }
-              if (ON[5]) {
+             if (ON[5]) {
                 for (Player p : mc.level.players()) {
                     if (p != mc.player) {
                         double dist = mc.player.distanceTo(p);
@@ -327,7 +326,7 @@ public class PupsVisualClient implements ClientModInitializer {
                                 float hp = currentTarget.getHealth();
                                 float maxHp = currentTarget.getMaxHealth();
                                 g.drawString(mc.font, String.format(Locale.ROOT, "HP: %.1f/%.1f", hp, maxHp), hd[0] - 28, y2 + 4, 0xFFFF55FF, true);
-                                float ratio = hp / Math.max(1.0f, maxHp);
+                                  float ratio = hp / Math.max(1.0f, maxHp);
                                 g.fill(x1, y2 + 16, x2, y2 + 20, 0xFF333333);
                                 g.fill(x1, y2 + 16, x1 + (int) (bw * ratio), y2 + 20, 0xFF55FF55);
                             }
@@ -443,4 +442,5 @@ public class PupsVisualClient implements ClientModInitializer {
         g.drawString(mc.font, label, x + 4, y + 5, on ? 0xFF88FF88 : 0xFF888888, true);
     }
 
-    private static int[] proj(Minecraft mc, double wx, double wy, double wz, int width
+    private static int[] proj(Minecraft mc, double wx, double wy, double wz, int width, int height) {
+        if (mc.player == null) return
