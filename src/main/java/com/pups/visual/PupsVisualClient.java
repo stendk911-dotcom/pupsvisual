@@ -103,7 +103,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 var srv = client.getSingleplayerServer();
                 if (srv != null) {
                     var sp = srv.getPlayerList().getPlayer(client.player.getUUID());
-                    if (sp != null) pullOrbs(sp.serverLevel(), sp, fastExpRadius);
+                    if (sp != null) pullOrbs(sp.Level(), sp, fastExpRadius);
                 }
             }
         });
