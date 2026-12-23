@@ -1,5 +1,4 @@
-[23.12.2026 20:42] BNT в ответ BNT:
-> ‎⁨fullbright = !fullbright;                 MinecraftClient mc =...
+package com.pups.visual;               MinecraftClient mc =...
 package com.pups.visual;
 
 import net.fabricmc.api.ClientModInitializer;
