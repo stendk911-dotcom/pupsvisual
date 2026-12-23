@@ -100,15 +100,9 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             if (ON[4]) {
                 pullOrbs(client.level, client.player, fastExpRadius);
-                var srv = client.getSingleplayerServer();
-                if (srv != null) {
-                    var sp = srv.getPlayerList().getPlayer(client.player.getUUID());
-                    if (sp != null) pullOrbs(srv.overwor1d(), sp, fastExpRadius);
-                }
             }
         });
-
-        HudRenderCallback.EVENT.register((g, tick) -> {
+            HudRenderCallback.EVENT.register((g, tick) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player == null) return;
             if (mc.level == null) return;
@@ -139,31 +133,43 @@ public class PupsVisualClient implements ClientModInitializer {
 
             int hy = 26;
             if (ON[0]) {
-                g.drawString(mc.font, "FPS: " + mc.getFps(), 6, hy, 0xFF55FFFF, true); hy += 11;
-                g.drawString(mc.font, "Time: " + LocalTime.now().format(TIME_FMT), 6, hy, 0xFFFFFFFF, true); hy += 11;
-                g.drawString(mc.font, String.format(Locale.ROOT, "XYZ: %.1f %.1f %.1f", mc.player.getX(), mc.player.getY(), mc.player.getZ()), 6, hy, 0xFFFFFFFF, true); hy += 11;
+                g.drawString(mc.font, "FPS: " + mc.getFps(), 6, hy, 0xFF55FFFF, true);
+                hy += 11;
+                g.drawString(mc.font, "Time: " + LocalTime.now().format(TIME_FMT), 6, hy, 0xFFFFFFFF, true);
+                hy += 11;
+                g.drawString(mc.font, String.format(Locale.ROOT, "XYZ: %.1f %.1f %.1f", mc.player.getX(), mc.player.getY(), mc.player.getZ()), 6, hy, 0xFFFFFFFF, true);
+                hy += 11;
             }
             if (ON[13]) {
-                g.drawString(mc.font, String.format(Locale.ROOT, "Nether: %.1f %.1f", mc.player.getX() / 8.0, mc.player.getZ() / 8.0), 6, hy, 0xFFFFAAFF, true); hy += 11;
+                g.drawString(mc.font, String.format(Locale.ROOT, "Nether: %.1f %.1f", mc.player.getX() / 8.0, mc.player.getZ() / 8.0), 6, hy, 0xFFFFAAFF, true);
+                hy += 11;
             }
             if (ON[14]) {
-                g.drawString(mc.font, "DayTime: " + (mc.level.getDayTime() % 24000), 6, hy, 0xFFFFFFAA, true); hy += 11;
+                g.drawString(mc.font, "DayTime: " + (mc.level.getDayTime() % 24000), 6, hy, 0xFFFFFFAA, true);
+                hy += 11;
             }
             if (ON[9]) {
                 g.drawString(mc.font, "Armor: " + mc.player.getArmorValue(), 6, h - 48, 0xFF55FFFF, true);
             }
             if (ON[12]) {
-                int sx = 6; int sy = h - 70;
-                box(g, mc, "SPRINT", mc.player.isSprinting(), sx, sy); sx += 48;
-                box(g, mc, "GROUND", mc.player.onGround(), sx, sy); sx += 48;
-                box(g, mc, "CROUCH", mc.player.isCrouching(), sx, sy); sx += 48;
+                int sx = 6;
+                int sy = h - 70;
+                box(g, mc, "SPRINT", mc.player.isSprinting(), sx, sy);
+                sx += 48;
+                box(g, mc, "GROUND", mc.player.onGround(), sx, sy);
+                sx += 48;
+                box(g, mc, "CROUCH", mc.player.isCrouching(), sx, sy);
+                sx += 48;
                 box(g, mc, "USE", mc.player.isUsingItem(), sx, sy);
             }
 
-            int cx = w / 2; int cy = h / 2;
+            int cx = w / 2;
+            int cy = h / 2;
             if (ON[10]) {
                 int sp = 4;
-                if (ON[11]) { if (mc.player.swingTime > 0) sp = 8; }
+                if (ON[11]) {
+                    if (mc.player.swingTime > 0) sp = 8;
+                }
                 int col = 0xFF55FFFF;
                 g.fill(cx - sp - 4, cy, cx - sp, cy + 1, col);
                 g.fill(cx + sp, cy, cx + sp + 4, cy + 1, col);
@@ -178,12 +184,13 @@ public class PupsVisualClient implements ClientModInitializer {
                         if (dist <= espRange) {
                             if (dist >= 0.5) {
                                 int[] hd = proj(mc, p.getX(), p.getY() + p.getBbHeight() + 0.15, p.getZ(), w, h);
-                        int[] ft = proj(mc, p.getX(), p.getY(), p.getZ(), w, h);
+                                int[] ft = proj(mc, p.getX(), p.getY(), p.getZ(), w, h);
                                 if (hd != null) {
                                     if (ft != null) {
                                         int bh = Math.max(12, Math.abs(ft[1] - hd[1]));
                                         int bw = Math.max(10, bh / 2);
-                                        int x1 = hd[0] - bw / 2; int x2 = hd[0] + bw / 2;
+                                        int x1 = hd[0] - bw / 2;
+                                        int x2 = hd[0] + bw / 2;
                                         g.fill(x1, hd[1], x1 + 4, hd[1] + 1, 0xFFFF5555);
                                         g.fill(x2 - 4, hd[1], x2, hd[1] + 1, 0xFFFF5555);
                                         g.fill(x1, ft[1] - 1, x1 + 4, ft[1], 0xFFFF5555);
@@ -219,7 +226,9 @@ public class PupsVisualClient implements ClientModInitializer {
             }
 
             if (ON[7]) {
-                int rx = 68; int ry = h - 68; int r = 52;
+                int rx = 68;
+                int ry = h - 68;
+                int r = 52;
                 g.fill(rx - r, ry - r, rx + r, ry + r, 0xAA101016);
                 g.fill(rx - 1, ry - r, rx + 1, ry + r, 0x44FFFFFF);
                 g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
@@ -245,11 +254,15 @@ public class PupsVisualClient implements ClientModInitializer {
                 for (Player p : mc.level.players()) {
                     if (p != mc.player) {
                         double d = mc.player.distanceTo(p);
-                        if (d < best) { best = d; near = p; }
+                        if (d < best) {
+                            best = d;
+                            near = p;
+                        }
                     }
                 }
                 if (near != null) {
-                    int tx = w - 150; int ty = h - 60;
+                    int tx = w - 150;
+                    int ty = h - 60;
                     g.fill(tx, ty, tx + 142, ty + 48, 0xCC15151A);
                     g.fill(tx, ty, tx + 3, ty + 48, 0xFFFF5555);
                     g.drawString(mc.font, near.getName().getString(), tx + 8, ty + 6, 0xFFFFFFFF, true);
@@ -305,7 +318,8 @@ public class PupsVisualClient implements ClientModInitializer {
 
         @Override
         protected void init() {
-            int colW = 145; int btnH = 20;
+            int colW = 145;
+            int btnH = 20;
             int startX = Math.max(10, (this.width - (colW * 3 + 16)) / 2);
             int startY = Math.max(30, (this.height - 160) / 2);
             for (int i = 0; i < NAMES.length; i++) {
@@ -325,7 +339,8 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
             g.fill(0, 0, this.width, this.height, 0x99000000);
-            int pw = 465; int ph = 185;
+            int pw = 465;
+            int ph = 185;
             int px = (this.width - pw) / 2;
             int py = Math.max(20, (this.height - ph) / 2 - 10);
             g.fill(px - 6, py - 6, px + pw + 6, py + ph + 6, 0xEE15151A);
