@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "pupsvisual",
+  "version": "1.0.0",
+  "name": "Pups Visual",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.pups.visual.PupsVisualClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "minecraft": "~1.21.11"
+  }
+}
