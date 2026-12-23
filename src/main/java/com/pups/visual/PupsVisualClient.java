@@ -1,4 +1,6 @@
-[23.12.2026 20:37] BNT: package com.pups.visual;
+[23.12.2026 20:42] BNT в ответ BNT:
+> ‎⁨fullbright = !fullbright;                 MinecraftClient mc =...
+package com.pups.visual;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -94,7 +96,9 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             ry += rowH + 2;
             if (mx >= x + 6 && mx <= x + w - 6 && my >= ry && my <= ry + rowH) {
-[23.12.2026 20:37] BNT: fullbright = !fullbright;
+[23.12.2026 20:42] BNT в ответ BNT:
+> ‎⁨fullbright = !fullbright;                 MinecraftClient mc =...
+fullbright = !fullbright;
                 MinecraftClient mc = MinecraftClient.getInstance();
                 mc.options.getGamma().setValue(fullbright ? 16.0 : 1.0);
                 return true;
