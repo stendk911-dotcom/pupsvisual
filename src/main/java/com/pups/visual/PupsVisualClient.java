@@ -7,9 +7,11 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Click;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 import java.time.LocalTime;
@@ -24,11 +26,15 @@ public class PupsVisualClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        KeyMapping.Category category = KeyMapping.Category.register(
+            Identifier.fromNamespaceAndPath("pupsvisual", "main")
+        );
+
         menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
             "key.pupsvisual.menu",
             InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_R,
-            "category.pupsvisual"
+            category
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -59,7 +65,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static class MiniMenu extends Screen {
         private int x, y, w = 170, rowH = 20, titleH = 22;
         private boolean dragging;
-        private int dragX, dragY;
+        private double dragX, dragY;
 
         public MiniMenu() {
             super(Component.literal("Pups Menu"));
@@ -72,8 +78,8 @@ public class PupsVisualClient implements ClientModInitializer {
         }
 
         @Override
-        public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-            int h = titleH + 8 + 2 * (rowH + 2);
+        public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+           int h = titleH + 8 + 2 + (rowH + 2) * 2;
             graphics.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xFF000000);
             graphics.fill(x, y, x + w, y + h, 0xEE15151A);
             graphics.fill(x, y, x + w, y + titleH, 0xFF23232A);
@@ -89,19 +95,22 @@ public class PupsVisualClient implements ClientModInitializer {
         }
 
         @Override
-        public boolean mouseClicked(double mx, double my, int button) {
+        public boolean mouseClicked(Click click, boolean doubled) {
+            double mx = click.x();
+            double my = click.y();
+
             if (mx >= x && mx <= x + w && my >= y && my <= y + titleH) {
                 dragging = true;
-                dragX = (int) mx - x;
-                dragY = (int) my - y;
+                dragX = mx - x;
+                dragY = my - y;
                 return true;
             }
-
-            int ry = y + titleH + 6;
+        int ry = y + titleH + 6;
             if (mx >= x + 6 && mx <= x + w - 6 && my >= ry && my <= ry + rowH) {
                 return true;
             }
-ry += rowH + 2;
+
+            ry += rowH + 2;
             if (mx >= x + 6 && mx <= x + w - 6 && my >= ry && my <= ry + rowH) {
                 fullbright = !fullbright;
                 Minecraft mc = Minecraft.getInstance();
@@ -115,17 +124,17 @@ ry += rowH + 2;
         }
 
         @Override
-        public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        public boolean mouseDragged(Click click, double offsetX, double offsetY) {
             if (dragging) {
-                x = (int) mx - dragX;
-                y = (int) my - dragY;
+                x = (int) (click.x() - dragX);
+                y = (int) (click.y() - dragY);
                 return true;
             }
             return false;
         }
 
         @Override
-        public boolean mouseReleased(double mx, double my, int button) {
+        public boolean mouseReleased(Click click) {
             dragging = false;
             return true;
         }
