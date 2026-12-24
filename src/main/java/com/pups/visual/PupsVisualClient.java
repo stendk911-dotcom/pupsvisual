@@ -516,5 +516,87 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(x, y, x + 44, y + 18, on ? 0xCC2A5A3A : 0xCC1E1E24);
         g.drawString(mc.font, label, x + 4, y + 5, on ? 0xFF88FF88 : 0xFF888888, true);
     }
+    private static void drawRadar(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (mc.player == null) return;
+    if (mc.level == null) return;
+    int rx = 68;
+    int ry = h - 68;
+    int r = 52;
+    g.fill(rx - r, ry - r, rx + r, ry + r, 0xAA101016);
+    g.fill(rx - 1, ry - r, rx + 1, ry + r, 0x44FFFFFF);
+    g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
+    g.fill(rx - 2, ry - 2, rx + 2, ry + 2, 0xFF55FFFF);
+    for (Player p : mc.level.players()) {
+        if (p != mc.player) {
+            drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, 0xFFFF5555, 2);
+        }
+    }
+    for (LivingEntity e : mc.level.getEntitiesOfClass(
+            LivingEntity.class, mc.player.getBoundingBox().inflate(50.0))) {
+        if (e instanceof Player) continue;
+        if (!e.isAlive()) continue;
+        drawRadarDot(g, mc, e.getX(), e.getZ(), rx, ry, r, 0xFFFFAA55, 1);
+    }
+}
 
-    private static int[] proj(Minecr
+private static void drawRadarDot(GuiGraphics g, Minecraft mc, double wx, double wz, int rx, int ry, int r, int col, int size) {
+    double dx = wx - mc.player.getX();
+    double dz = wz - mc.player.getZ();
+    if (Math.hypot(dx, dz) > 50.0) return;
+    float yaw = (float) Math.toRadians(mc.player.getYRot());
+    float sin = (float) Math.sin(yaw);
+    float cos = (float) Math.cos(yaw);
+    int px = rx + (int) ((-dx * cos - dz * sin) / 50.0 * r);
+    int py = ry + (int) ((-dx * sin + dz * cos) / 50.0 * r);
+    g.fill(px - size, py - size, px + size, py + size, col);
+}
+
+private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (mc.player == null) return;
+    if (mc.level == null) return;
+    Player near = null;
+    double best = 20.0;
+    for (Player p : mc.level.players()) {
+        if (p == mc.player) continue;
+        double d = mc.player.distanceTo(p);
+        if (d < best) {
+            best = d;
+            near = p;
+        }
+    }
+    if (near == null) return;
+    int tx = w - 150;
+    int ty = h - 60;
+    g.fill(tx, ty, tx + 142, ty + 48, 0xCC15151A);
+    g.fill(tx, ty, tx + 3, ty + 48, 0xFFFF5555);
+    g.drawString(mc.font, near.getName().getString(), tx + 8, ty + 6, 0xFFFFFFFF, true);
+    g.drawString(mc.font, String.format(Locale.ROOT, "HP: %.1f Dist: %.1fm", near.getHealth(), best), tx + 8, ty + 18, 0xFFAAAAAA, true);
+    float ratio = near.getHealth() / Math.max(1.0f, near.getMaxHealth());
+    g.fill(tx + 8, ty + 32, tx + 134, ty + 38, 0xFF333333);
+    g.fill(tx + 8, ty + 32, tx + 8 + (int) (126 * ratio), ty + 38, 0xFF55FF55);
+}
+
+    private static void drawEsp(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (mc.player == null) return;
+    if (mc.level == null) return;
+    for (Player p : mc.level.players()) {
+        if (p == mc.player) continue;
+        double dist = mc.player.distanceTo(p);
+        if (dist > espRange) continue;
+        if (dist < 0.5) continue;
+        int[] hd = proj(mc, p.getX(), p.getY() + p.getBbHeight() + 0.15, p.getZ(), w, h);
+        int[] ft = proj(mc, p.getX(), p.getY(), p.getZ(), w, h);
+        if (hd == null) continue;
+        if (ft == null) continue;
+        int bh = Math.max(12, Math.abs(ft[1] - hd[1]));
+        int bw = Math.max(10, bh / 2);
+        int x1 = hd[0] - bw / 2;
+        int x2 = hd[0] + bw / 2;
+        g.fill(x1, hd[1], x1 + 4, hd[1] + 1, 0xFFFF5555);
+        g.fill(x2 - 4, hd[1], x2, hd[1] + 1, 0xFFFF5555);
+        g.fill(x1, ft[1] - 1, x1 + 4, ft[1], 0xFFFF5555);
+        g.fill(x2 - 4, ft[1] - 1, x2, ft[1], 0xFFFF5555);
+        String info = p.getName().getString() + " " + String.format(Locale.ROOT, "%.1fm", dist);
+        g.drawString(mc.font, info, hd[0] - mc.font.width(info) / 2, hd[1] - 11, 0xFFFFFFFF, true);
+    }
+}
