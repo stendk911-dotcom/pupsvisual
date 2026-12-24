@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
@@ -18,6 +19,7 @@ import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.EntityHitResult;
@@ -34,13 +36,13 @@ public class PupsVisualClient implements ClientModInitializer {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
         "Анимация удара", "Килл-аура", "Аир-стак", "Помощник сервера",
-        "Триггер-бот", "Аим-ассист"
+        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true, false, false
+        true, false, false, true, false, false, false, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -52,6 +54,10 @@ public class PupsVisualClient implements ClientModInitializer {
     public static int kaTarget = 0;
     public static boolean kaSwing = true;
     public static boolean kaSmooth = true;
+    public static boolean autoMace = false;
+    public static boolean maxMaceDamage = false;
+    private static int previousMaceSlot = -1;
+    private static boolean maceSlotSelected = false;
     public static int chSize = 4;
     public static int chGap = 4;
     public static int chColor = 0;
@@ -60,7 +66,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double radarRange = 50.0;
     public static double triggerRange = 4.0;
     public static double aimRange = 4.5;
-    public static double aimStrength = 2.5;
+    public static double aimStrength = 20.0;
     public static double aimFov = 32.0;
     public static boolean aimOnlyWhileAttacking = true;
     public static boolean triggerPlayersOnly = true;
@@ -80,12 +86,15 @@ public class PupsVisualClient implements ClientModInitializer {
     private static boolean airStuckApplied = false;
     private static boolean previousNoGravity = false;
     private static int nearbyOrbCount = 0;
+    private static int cachedEntityPlayers = 0, cachedEntityMobs = 0;
+    private static int entityCounterTicks = 0;
     private static int waitingBindIndex = -1;
+    private static String waitingItemBindName = null;
     private static final String[] SHORT_NAMES = {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
         "Swing Animation", "KillAura", "Air Stuck", "Server Helper",
-        "TriggerBot", "Aim Assist"
+        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter"
     };
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
@@ -119,14 +128,8 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             if (client.player == null || client.level == null) {
                 airStuckApplied = false;
-                xWasDown = false;
                 return;
             }
-            boolean xDown = GLFW.glfwGetKey(GLFW.glfwGetCurrentContext(), GLFW.GLFW_KEY_X) == GLFW.GLFW_PRESS;
-            if (xDown) {
-                if (!xWasDown) flip(12);
-            }
-            xWasDown = xDown;
 
             for (Map.Entry<String, Integer> e : binds.entrySet()) {
                 boolean pressed = isBindPressed(e.getValue());
@@ -145,11 +148,22 @@ public class PupsVisualClient implements ClientModInitializer {
                 itemBindState.put(e.getKey(), pressed);
             }
 
+            updateMaceSelection(client);
             if (ON[3]) {
                 if (client.options != null) client.options.gamma().set(gammaValue);
             }
             if (ON[4]) nearbyOrbCount = countNearbyOrbs(client.level, client.player, fastExpRadius);
             else nearbyOrbCount = 0;
+            if (ON[18] && ++entityCounterTicks >= 10) {
+                entityCounterTicks = 0;
+                cachedEntityPlayers = 0;
+                cachedEntityMobs = 0;
+                for (LivingEntity entity : client.level.getEntitiesOfClass(LivingEntity.class,
+                        client.player.getBoundingBox().inflate(espRange))) {
+                    if (entity == client.player || !entity.isAlive()) continue;
+                    if (entity instanceof Player) cachedEntityPlayers++; else cachedEntityMobs++;
+                }
+            }
             if (ON[11]) {
                 target = findTarget(client);
                 if (target != null) attackTarget(client, target);
@@ -208,6 +222,8 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[4]) g.drawString(mc.font, "XP рядом: " + nearbyOrbCount, 6, h - 10, 0xFF55DDAA, true);
             if (ON[9]) drawCross(g, w, h);
             if (ON[10]) drawSwing(g, mc, w, h);
+            if (ON[17]) drawKeystrokes(g, mc, w, h);
+            if (ON[18]) drawEntityCounter(g, mc, w);
             if (ON[7]) drawRadar(g, mc, w, h);
             if (ON[6]) drawTracers(g, mc, w, h);
             if (ON[5]) drawEsp(g, mc, w, h);
@@ -297,6 +313,23 @@ public class PupsVisualClient implements ClientModInitializer {
         return GLFW.GLFW_KEY_UNKNOWN;
     }
 
+    private static String keyLabel(int code) {
+        if (code >= GLFW.GLFW_KEY_A && code <= GLFW.GLFW_KEY_Z) return String.valueOf((char)('A' + code - GLFW.GLFW_KEY_A));
+        if (code >= GLFW.GLFW_KEY_0 && code <= GLFW.GLFW_KEY_9) return String.valueOf((char)('0' + code - GLFW.GLFW_KEY_0));
+        if (code >= GLFW.GLFW_KEY_F1 && code <= GLFW.GLFW_KEY_F12) return "F" + (code - GLFW.GLFW_KEY_F1 + 1);
+        return switch (code) {
+            case GLFW.GLFW_KEY_SPACE -> "SPACE";
+            case GLFW.GLFW_KEY_LEFT_SHIFT -> "L-SHIFT";
+            case GLFW.GLFW_KEY_RIGHT_SHIFT -> "R-SHIFT";
+            case GLFW.GLFW_KEY_LEFT_CONTROL -> "L-CTRL";
+            case GLFW.GLFW_KEY_RIGHT_CONTROL -> "R-CTRL";
+            case GLFW.GLFW_KEY_LEFT_ALT -> "L-ALT";
+            case GLFW.GLFW_KEY_RIGHT_ALT -> "R-ALT";
+            case GLFW.GLFW_KEY_TAB -> "TAB";
+            default -> "KEY " + code;
+        };
+    }
+
     private static boolean isBindPressed(int code) {
         if (code >= 1000) return GLFW.glfwGetMouseButton(GLFW.glfwGetCurrentContext(), code - 1000) == GLFW.GLFW_PRESS;
         return GLFW.glfwGetKey(GLFW.glfwGetCurrentContext(), code) == GLFW.GLFW_PRESS;
@@ -319,6 +352,9 @@ public class PupsVisualClient implements ClientModInitializer {
         else if (name.equals("serverhelper")) flip(13);
         else if (name.equals("triggerbot") || name.equals("триггербот")) flip(14);
         else if (name.equals("aimassist") || name.equals("аимассист")) flip(15);
+        else if (name.equals("macehelper") || name.equals("мейсхелпер")) flip(16);
+        else if (name.equals("keystrokes")) flip(17);
+        else if (name.equals("entitycounter")) flip(18);
     }
         private static void selectSlot(Player p, int i) {
         try {
@@ -340,8 +376,14 @@ public class PupsVisualClient implements ClientModInitializer {
             ItemStack stack = mc.player.getInventory().getItem(i);
             if (!stack.isEmpty()) {
                 String n = stack.getHoverName().getString().toLowerCase();
-                if (n.contains(name.toLowerCase())) {
+                boolean matches = name.equalsIgnoreCase("mace") ? stack.is(Items.MACE) : n.contains(name.toLowerCase());
+                if (matches) {
                     selectSlot(mc.player, i);
+                    // Mace has no right-click use action: the helper selects its hotbar slot.
+                    if (stack.is(Items.MACE)) {
+                        mc.player.displayClientMessage(Component.literal("Булава выбрана"), true);
+                        return;
+                    }
                     if (mc.gameMode != null) mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
                     return;
                 }
@@ -408,8 +450,9 @@ public class PupsVisualClient implements ClientModInitializer {
         float yawDelta = wrap(desiredYaw - mc.player.getYRot());
         float pitchDelta = desiredPitch - mc.player.getXRot();
         // Gentle proportional correction: the camera keeps its own movement instead of snapping to a target.
-        float factor = 0.035f + (float) clamp(aimStrength, 0.5, 5.0) * 0.018f;
-        float maxStep = 0.35f + (float) clamp(aimStrength, 0.5, 5.0) * 0.18f;
+        float speed = (float) clamp(aimStrength, 0.5, 20.0);
+        float factor = 0.025f + speed * 0.012f;
+        float maxStep = 0.25f + speed * 0.18f;
         mc.player.setYRot(mc.player.getYRot() + clamp(yawDelta * factor, -maxStep, maxStep));
         mc.player.setXRot(mc.player.getXRot() + clamp(pitchDelta * factor, -maxStep, maxStep));
     }
@@ -438,9 +481,35 @@ public class PupsVisualClient implements ClientModInitializer {
     private static float clamp(float value, float min, float max) { return Math.max(min, Math.min(max, value)); }
     private static double clamp(double value, double min, double max) { return Math.max(min, Math.min(max, value)); }
 
+    private static int findMaceSlot(Player player) {
+        for (int i = 0; i < 9; i++) {
+            if (player.getInventory().getItem(i).is(Items.MACE)) return i;
+        }
+        return -1;
+    }
+
+    private static void updateMaceSelection(Minecraft mc) {
+        if (mc.player == null) return;
+        if (!autoMace || mc.player.onGround()) {
+            if (maceSlotSelected && previousMaceSlot >= 0) selectSlot(mc.player, previousMaceSlot);
+            maceSlotSelected = false;
+            previousMaceSlot = -1;
+            return;
+        }
+        double requiredFall = maxMaceDamage ? 8.0 : 1.5;
+        if (mc.player.fallDistance < requiredFall) return;
+        int maceSlot = findMaceSlot(mc.player);
+        if (maceSlot < 0) return;
+        if (!maceSlotSelected) previousMaceSlot = mc.player.getInventory().getSelectedSlot();
+        selectSlot(mc.player, maceSlot);
+        maceSlotSelected = true;
+    }
+
     private static void attackTarget(Minecraft mc, LivingEntity t) {
         if (mc.player == null || mc.gameMode == null || t == null || !t.isAlive()) return;
         if (mc.player.getAttackStrengthScale(0.5f) < kaCharge) return;
+        if (autoMace && maxMaceDamage && mc.player.fallDistance < 8.0f) return;
+        if (autoMace && findMaceSlot(mc.player) < 0) return;
 
         double dx = t.getX() - mc.player.getX();
         double dy = t.getEyeY() - mc.player.getEyeY();
@@ -617,6 +686,31 @@ public class PupsVisualClient implements ClientModInitializer {
         };
     }
 
+    private static void drawKeystrokes(GuiGraphics g, Minecraft mc, int w, int h) {
+        if (mc.getWindow() == null) return;
+        int x = w - 76, y = h - 78, size = 21, gap = 3;
+        drawKey(g, mc, x + size + gap, y, size, size, GLFW.GLFW_KEY_W, "W");
+        drawKey(g, mc, x, y + size + gap, size, size, GLFW.GLFW_KEY_A, "A");
+        drawKey(g, mc, x + size + gap, y + size + gap, size, size, GLFW.GLFW_KEY_S, "S");
+        drawKey(g, mc, x + (size + gap) * 2, y + size + gap, size, size, GLFW.GLFW_KEY_D, "D");
+        drawKey(g, mc, x, y + (size + gap) * 2, size * 3 + gap * 2, 13, GLFW.GLFW_KEY_SPACE, "SPACE");
+    }
+
+    private static void drawKey(GuiGraphics g, Minecraft mc, int x, int y, int width, int height, int key, String label) {
+        boolean down = GLFW.glfwGetKey(mc.getWindow().handle(), key) == GLFW.GLFW_PRESS;
+        g.fill(x, y, x + width, y + height, down ? 0xDD367FB5 : 0xBB151B26);
+        g.fill(x, y, x + width, y + 1, down ? 0xFF9AD8FF : 0xFF53647A);
+        g.drawCenteredString(mc.font, label, x + width / 2, y + (height - 8) / 2, 0xFFFFFFFF);
+    }
+
+    private static void drawEntityCounter(GuiGraphics g, Minecraft mc, int width) {
+        if (mc.level == null || mc.player == null) return;
+        String label = "Entities  P: " + cachedEntityPlayers + "  M: " + cachedEntityMobs;
+        int x = width - mc.font.width(label) - 8;
+        g.fill(x - 4, 25, width - 4, 39, 0xAA151B26);
+        g.drawString(mc.font, label, x, 28, 0xFFFFFFFF, true);
+    }
+
     private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null) return;
         if (mc.level == null) return;
@@ -666,9 +760,9 @@ public class PupsVisualClient implements ClientModInitializer {
 
     public static class Menu extends Screen {
         private static final int[][] GROUPS = {
-            {11, 14, 15},                 // Combat
+            {11, 14, 15, 16},            // Combat
             {12},                         // Movement
-            {0, 1, 2, 5, 6, 7, 8, 9, 10}, // Visuals
+            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18}, // Visuals
             {3, 4},                       // Player
             {13}                          // Miscellaneous
         };
@@ -686,7 +780,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 6 -> "tracers"; case 7 -> "radar"; case 8 -> "targethud";
                 case 9 -> "crosshair"; case 10 -> "swinganim"; case 11 -> "attackaura";
                 case 12 -> "airstuck"; case 13 -> "serverhelper"; case 14 -> "triggerbot";
-                case 15 -> "aimassist"; default -> "";
+                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; default -> "";
             };
         }
 
@@ -700,6 +794,12 @@ public class PupsVisualClient implements ClientModInitializer {
             if (code >= GLFW.GLFW_KEY_A && code <= GLFW.GLFW_KEY_Z) return String.valueOf((char) ('A' + code - GLFW.GLFW_KEY_A));
             if (code >= GLFW.GLFW_KEY_0 && code <= GLFW.GLFW_KEY_9) return String.valueOf((char) ('0' + code - GLFW.GLFW_KEY_0));
             if (code == GLFW.GLFW_KEY_SPACE) return "SPACE";
+            if (code == GLFW.GLFW_KEY_LEFT_SHIFT) return "L-SHIFT";
+            if (code == GLFW.GLFW_KEY_RIGHT_SHIFT) return "R-SHIFT";
+            if (code == GLFW.GLFW_KEY_LEFT_CONTROL) return "L-CTRL";
+            if (code == GLFW.GLFW_KEY_RIGHT_CONTROL) return "R-CTRL";
+            if (code == GLFW.GLFW_KEY_LEFT_ALT) return "L-ALT";
+            if (code == GLFW.GLFW_KEY_RIGHT_ALT) return "R-ALT";
             if (code >= GLFW.GLFW_KEY_F1 && code <= GLFW.GLFW_KEY_F12) return "F" + (code - GLFW.GLFW_KEY_F1 + 1);
             return "KEY";
         }
@@ -740,6 +840,7 @@ public class PupsVisualClient implements ClientModInitializer {
                         else if (index == 11) Minecraft.getInstance().setScreen(new AttackAuraSettings(this));
                         else if (index == 14) Minecraft.getInstance().setScreen(new TriggerBotSettings(this));
                         else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
+                        else if (index == 16) Minecraft.getInstance().setScreen(new MaceHelperSettings(this));
                         else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
                     }).bounds(gx + 9 + toggleW + bindW, y, gearW, 20).build();
                     addRenderableWidget(settings);
@@ -750,18 +851,48 @@ public class PupsVisualClient implements ClientModInitializer {
                 .bounds(width / 2 - 60, height - 29, 120, 20).build());
         }
 
-        @Override
-        public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
-            if (waitingBindIndex >= 0) {
+        private void finishBind(int code, String label) {
+            if (waitingItemBindName != null) {
+                String itemName = waitingItemBindName;
+                waitingItemBindName = null;
+                itemBinds.put(itemName, code);
+                itemBindState.put(itemName, false);
+                msg("Бинд предмета " + itemName + ": " + label);
+            } else if (waitingBindIndex >= 0) {
                 int module = waitingBindIndex;
                 waitingBindIndex = -1;
-                int code = 1000 + event.button(); // Includes middle mouse / wheel click (button 2).
                 String key = moduleKey(module);
                 binds.put(key, code);
                 bindState.put(key, false);
-                Minecraft mc = Minecraft.getInstance();
-                if (mc.player != null) mc.player.displayClientMessage(Component.literal("Бинд " + SHORT_NAMES[module] + ": " + (event.button() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE ? "WHEEL" : "MOUSE " + (event.button() + 1))), true);
-                rebuildWidgets();
+                msg("Бинд " + SHORT_NAMES[module] + ": " + label);
+            }
+            rebuildWidgets();
+        }
+
+        @Override
+        public boolean keyPressed(KeyEvent event) {
+            if (waitingBindIndex >= 0 || waitingItemBindName != null) {
+                if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+                    waitingBindIndex = -1;
+                    waitingItemBindName = null;
+                    rebuildWidgets();
+                    return true;
+                }
+                int code = event.key();
+                if (code != GLFW.GLFW_KEY_UNKNOWN) {
+                    finishBind(code, keyLabel(code));
+                    return true;
+                }
+            }
+            return super.keyPressed(event);
+        }
+
+        @Override
+        public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
+            if (waitingBindIndex >= 0 || waitingItemBindName != null) {
+                int code = 1000 + event.button();
+                String label = event.button() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE ? "WHEEL" : "MOUSE " + (event.button() + 1);
+                finishBind(code, label);
                 return true;
             }
             return super.mouseClicked(event, doubleClick);
@@ -794,7 +925,7 @@ public class PupsVisualClient implements ClientModInitializer {
             g.fill(0, 0, width, 43, 0xEE10151F);
             g.fill(0, 42, width, 44, ACCENT);
             g.drawCenteredString(font, "PUPS VISUAL  /  CLIENT", width / 2, 10, 0xFFFFFFFF);
-            g.drawCenteredString(font, waitingBindIndex >= 0 ? "Нажми кнопку мыши для бинда · колесо = средняя кнопка" : "Выбери модуль · ⚙ настройки · bind для назначения мыши", width / 2, 27, 0xFFB8C5D8);
+            g.drawCenteredString(font, (waitingBindIndex >= 0 || waitingItemBindName != null) ? "Нажми клавишу или кнопку мыши · колесо = средняя кнопка · ESC отмена" : "Выбери модуль · ⚙ настройки · назначай клавиши и кнопки мыши", width / 2, 27, 0xFFB8C5D8);
             super.render(g, mx, my, delta);
         }
 
@@ -857,8 +988,14 @@ public class PupsVisualClient implements ClientModInitializer {
             addRenderableWidget(Button.builder(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")), b -> {
                 kaSwing=!kaSwing; b.setMessage(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
             }).bounds(x,y,290,20).build()); y+=27;
-            addRenderableWidget(Button.builder(Component.literal("Наведение: " + (kaSmooth ? "Плавный" : "Мгновенный")), b -> {
-                kaSmooth=!kaSmooth; b.setMessage(Component.literal("Наведение: " + (kaSmooth ? "Плавный" : "Мгновенный")));
+            addRenderableWidget(Button.builder(Component.literal("Наведение: " + (kaSmooth ? "Плавный" : "Быстрый")), b -> {
+                kaSmooth=!kaSmooth; b.setMessage(Component.literal("Наведение: " + (kaSmooth ? "Плавный" : "Быстрый")));
+            }).bounds(x,y,290,20).build()); y+=27;
+            addRenderableWidget(Button.builder(Component.literal("Auto Mace: " + (autoMace ? "ВКЛ" : "ВЫКЛ")), b -> {
+                autoMace=!autoMace; b.setMessage(Component.literal("Auto Mace: " + (autoMace ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x,y,290,20).build()); y+=27;
+            addRenderableWidget(Button.builder(Component.literal("Max Mace Damage (падение 8+): " + (maxMaceDamage ? "ВКЛ" : "ВЫКЛ")), b -> {
+                maxMaceDamage=!maxMaceDamage; b.setMessage(Component.literal("Max Mace Damage: " + (maxMaceDamage ? "ВКЛ" : "ВЫКЛ")));
             }).bounds(x,y,290,20).build()); y+=27;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());
         }
@@ -891,7 +1028,7 @@ public class PupsVisualClient implements ClientModInitializer {
         AimAssistSettings(Screen parent){super(Component.literal("Настройки аим-ассиста"));this.parent=parent;}
         @Override protected void init(){int x=width/2-145,y=65;
             addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(aimRange)),b->{aimRange=aimRange>=6?2:aimRange+0.5;b.setMessage(Component.literal("Дальность: "+fmt(aimRange)));}).bounds(x,y,290,20).build());y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Скорость наведения: "+fmt(aimStrength)),b->{aimStrength=aimStrength>=5?0.5:Math.min(5,aimStrength+0.5);b.setMessage(Component.literal("Скорость наведения: "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Скорость наведения (до 20): "+fmt(aimStrength)),b->{aimStrength=aimStrength>=20?0.5:Math.min(20,aimStrength+1.0);b.setMessage(Component.literal("Скорость наведения (до 20): "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Угол захвата: "+(int)aimFov+"°"),b->{aimFov=aimFov>=60?15:aimFov+5;b.setMessage(Component.literal("Угол захвата: "+(int)aimFov+"°"));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")),b->{aimOnlyWhileAttacking=!aimOnlyWhileAttacking;b.setMessage(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());}
@@ -913,6 +1050,38 @@ public class PupsVisualClient implements ClientModInitializer {
             g.fill(0,0,width,height,0xCC101016);
             g.drawCenteredString(font,"Аир-стак — заморозка движения и гравитации",width/2,height/2-45,0xFFFFFFFF);
             super.render(g,mx,my,delta);
+        }
+        @Override public boolean isPauseScreen() { return false; }
+    }
+
+    private static class MaceHelperSettings extends Screen {
+        private final Screen parent;
+        MaceHelperSettings(Screen parent) { super(Component.literal("Настройки Mace Helper")); this.parent = parent; }
+        @Override protected void init() {
+            int x = width / 2 - 150, y = 62;
+            Integer current = itemBinds.get("mace");
+            String bindLabel = current == null ? "нет" : (current >= 1000 ? (current == 1002 ? "WHEEL" : "MOUSE " + (current - 999)) : keyLabel(current));
+            addRenderableWidget(Button.builder(Component.literal("Использовать булаву по нажатию: " + bindLabel), b -> {
+                waitingBindIndex = -1;
+                waitingItemBindName = "mace";
+                Minecraft.getInstance().setScreen(parent);
+                if (parent instanceof Menu menu) menu.rebuildWidgets();
+                msg("Нажми клавишу или кнопку мыши для использования булавы. ESC отменяет.");
+            }).bounds(x, y, 300, 20).build()); y += 30;
+            addRenderableWidget(Button.builder(Component.literal("Снять бинд булавы"), b -> {
+                itemBinds.remove("mace"); itemBindState.remove("mace");
+                b.setMessage(Component.literal("Бинд булавы снят"));
+            }).bounds(x, y, 300, 20).build()); y += 30;
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
+                .bounds(x, y, 300, 20).build());
+        }
+        @Override public void render(GuiGraphics g, int mx, int my, float delta) {
+            g.fill(0, 0, width, height, 0xCC101016);
+            g.fill(width / 2 - 170, 35, width / 2 + 170, height - 25, 0xEE171D29);
+            g.fill(width / 2 - 170, 35, width / 2 + 170, 38, 0xFF65B8FF);
+            g.drawCenteredString(font, "MACE HELPER  /  KEYBIND", width / 2, 46, 0xFFFFFFFF);
+            g.drawCenteredString(font, "Бинд может быть назначен на любую клавишу или кнопку мыши", width / 2, 165, 0xFFB8C5D8);
+            super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
     }
