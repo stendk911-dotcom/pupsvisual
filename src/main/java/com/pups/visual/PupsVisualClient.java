@@ -665,7 +665,10 @@ public class PupsVisualClient implements ClientModInitializer {
         }
 
         @Override
-        public boolean mouseClicked(double mx, double my, int button) {
+        public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
+            double mx = event.x();
+            double my = event.y();
+            int button = event.button();
             if (button == 1) {
                 int x = (width - ROW_W) / 2;
                 int top = 48;
@@ -682,7 +685,7 @@ public class PupsVisualClient implements ClientModInitializer {
                     }
                 }
             }
-            return super.mouseClicked(mx, my, button);
+            return super.mouseClicked(event, doubleClick);
         }
 
         @Override
