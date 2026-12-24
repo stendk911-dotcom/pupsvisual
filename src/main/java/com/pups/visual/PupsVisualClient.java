@@ -20,6 +20,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.EntityHitResult;
 import org.lwjgl.glfw.GLFW;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -30,15 +31,16 @@ import java.util.Map;
 public class PupsVisualClient implements ClientModInitializer {
 
     public static final String[] NAMES = {
-        "HUD", "Watermark", "ArrayList", "Fullbright", "FastEXP",
-        "ESP", "Tracers", "Radar", "TargetHUD", "Crosshair",
-        "SwingAnim", "Attack Aura", "AirStuck [X]", "Server Helper"
+        "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Подбор опыта",
+        "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
+        "Анимация удара", "Килл-аура", "Аир-стак", "Помощник сервера",
+        "Триггер-бот", "Аим-ассист"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true
+        true, false, false, true, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -55,6 +57,15 @@ public class PupsVisualClient implements ClientModInitializer {
     public static int chColor = 0;
     public static int chStyle = 0;
     public static int swingSize = 22;
+    public static double radarRange = 50.0;
+    public static double triggerRange = 4.0;
+    public static double aimRange = 4.0;
+    public static double aimStrength = 8.0;
+    public static boolean aimOnlyWhileAttacking = true;
+    public static boolean triggerPlayersOnly = true;
+    public static boolean hudFps = true, hudTime = true, hudCoords = true;
+    public static boolean espPlayers = true, espMobs = true;
+    public static int visualColor = 0xFF55FFFF;
 
     private static LivingEntity target = null;
     private static KeyMapping guiKey;
@@ -65,6 +76,8 @@ public class PupsVisualClient implements ClientModInitializer {
     private static final Map<String, Integer> itemBinds = new HashMap<>();
     private static final Map<String, Boolean> itemBindState = new HashMap<>();
     private static boolean xWasDown = false;
+    private static boolean airStuckApplied = false;
+    private static boolean previousNoGravity = false;
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
         return KeyBindingHelper.registerKeyBinding(new KeyMapping(
@@ -95,9 +108,12 @@ public class PupsVisualClient implements ClientModInitializer {
             while (menuKey.consumeClick()) {
                 if (client.screen == null) client.setScreen(new Menu());
             }
-            if (client.player == null) return;
-            if (client.level == null) return;
-                boolean xDown = GLFW.glfwGetKey(GLFW.glfwGetCurrentContext(), GLFW.GLFW_KEY_X) == GLFW.GLFW_PRESS;
+            if (client.player == null || client.level == null) {
+                airStuckApplied = false;
+                xWasDown = false;
+                return;
+            }
+            boolean xDown = GLFW.glfwGetKey(GLFW.glfwGetCurrentContext(), GLFW.GLFW_KEY_X) == GLFW.GLFW_PRESS;
             if (xDown) {
                 if (!xWasDown) flip(12);
             }
@@ -129,11 +145,20 @@ public class PupsVisualClient implements ClientModInitializer {
                 if (target != null) attackTarget(client, target);
             } else target = null;
 
+            if (ON[14]) runTriggerBot(client);
+            if (ON[15]) runAimAssist(client);
+
             if (ON[12]) {
-                client.player.setDeltaMovement(0, 0, 0);
+                if (!airStuckApplied) {
+                    previousNoGravity = client.player.isNoGravity();
+                    airStuckApplied = true;
+                }
+                client.player.setDeltaMovement(Vec3.ZERO);
                 client.player.setNoGravity(true);
-            } else {
-                client.player.setNoGravity(false);
+                client.player.fallDistance = 0.0f;
+            } else if (airStuckApplied) {
+                client.player.setNoGravity(previousNoGravity);
+                airStuckApplied = false;
             }
         });
 
@@ -145,10 +170,10 @@ public class PupsVisualClient implements ClientModInitializer {
             int h = mc.getWindow().getGuiScaledHeight();
 
             if (ON[1]) {
-                String wm = "Pups Visual v4.1";
+                String wm = "Pups Visual v4.2";
                 int tw = mc.font.width(wm);
                 g.fill(4, 4, 18 + tw, 20, 0xCC15151A);
-                g.fill(4, 4, 6, 20, 0xFF5AA0FF);
+                g.fill(4, 4, 6, 20, visualColor);
                 g.drawString(mc.font, wm, 10, 8, 0xFFFFFFFF, true);
             }
             if (ON[2]) {
@@ -157,7 +182,7 @@ public class PupsVisualClient implements ClientModInitializer {
                     if (ON[i]) {
                         int tw = mc.font.width(NAMES[i]);
                         g.fill(w - tw - 10, ay, w - 4, ay + 11, 0xAA15151A);
-                        g.fill(w - 5, ay, w - 4, ay + 11, 0xFF5AA0FF);
+                        g.fill(w - 5, ay, w - 4, ay + 11, visualColor);
                         g.drawString(mc.font, NAMES[i], w - tw - 8, ay + 2, 0xFFDDDDDD, true);
                         ay += 12;
                     }
@@ -165,10 +190,10 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             int hy = 26;
             if (ON[0]) {
-                g.drawString(mc.font, "FPS: " + mc.getFps(), 6, hy, 0xFF55FFFF, true); hy += 11;
-                g.drawString(mc.font, "Time: " + LocalTime.now().format(TIME_FMT), 6, hy, 0xFFFFFFFF, true); hy += 11;
-                g.drawString(mc.font, String.format(Locale.ROOT, "XYZ: %.1f %.1f %.1f",
-                    mc.player.getX(), mc.player.getY(), mc.player.getZ()), 6, hy, 0xFFFFFFFF, true); hy += 11;
+                if (hudFps) { g.drawString(mc.font, "ФПС: " + mc.getFps(), 6, hy, 0xFF55FFFF, true); hy += 11; }
+                if (hudTime) { g.drawString(mc.font, "Время: " + LocalTime.now().format(TIME_FMT), 6, hy, 0xFFFFFFFF, true); hy += 11; }
+                if (hudCoords) { g.drawString(mc.font, String.format(Locale.ROOT, "Координаты: %.1f %.1f %.1f",
+                    mc.player.getX(), mc.player.getY(), mc.player.getZ()), 6, hy, 0xFFFFFFFF, true); hy += 11; }
             }
             if (ON[9]) drawCross(g, w, h);
             if (ON[10]) drawSwing(g, mc, w, h);
@@ -176,8 +201,10 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[6]) drawTracers(g, mc, w, h);
             if (ON[5]) drawEsp(g, mc, w, h);
             if (ON[8]) drawTargetHud(g, mc, w, h);
-            if (ON[11]) g.drawString(mc.font, "Attack Aura: ON", 6, h - 34, 0xFF55FF55, true);
-            if (ON[12]) g.drawString(mc.font, "AirStuck [X]: ON", 6, h - 22, 0xFFFF55FF, true);
+            if (ON[11]) g.drawString(mc.font, "Килл-аура: ВКЛ", 6, h - 34, 0xFF55FF55, true);
+            if (ON[12]) g.drawString(mc.font, "Аир-стак [X]: ВКЛ", 6, h - 22, 0xFFFF55FF, true);
+            if (ON[14]) g.drawString(mc.font, "Триггер-бот: ВКЛ", 6, h - 46, 0xFFFFAA55, true);
+            if (ON[15]) g.drawString(mc.font, "Аим-ассист: ВКЛ", 6, h - 58, 0xFF55FFFF, true);
         });
     }
 
@@ -194,24 +221,24 @@ public class PupsVisualClient implements ClientModInitializer {
     }
         private void processBind(String message) {
         String[] parts = message.split(" ");
-        if (parts.length < 2) { msg("Usage: .bind add <module> <key>"); return; }
+        if (parts.length < 2) { msg("Использование: .bind add <module> <key>"); return; }
         String action = parts[1].toLowerCase();
         if (action.equals("list")) {
-            msg("Binds: " + binds.keySet() + " | Items: " + itemBinds.keySet());
+            msg("Привязки: " + binds.keySet() + " | Предметы: " + itemBinds.keySet());
             return;
         }
         if (action.equals("clear")) {
-            binds.clear(); itemBinds.clear(); msg("All binds cleared");
+            binds.clear(); itemBinds.clear(); msg("Все привязки удалены");
             return;
         }
         if (action.equals("remove")) {
             if (parts.length < 3) { msg("Usage: .bind remove <name>"); return; }
             String name = parts[2].toLowerCase().replace(" ", "");
-            binds.remove(name); itemBinds.remove(name); msg("Removed: " + name);
+            binds.remove(name); itemBinds.remove(name); msg("Удалена привязка: " + name);
             return;
         }
-        if (!action.equals("add")) { msg("Usage: .bind add <module> <key>"); return; }
-        if (parts.length < 4) { msg("Usage: .bind add <module> <key>"); return; }
+        if (!action.equals("add")) { msg("Использование: .bind add <module> <key>"); return; }
+        if (parts.length < 4) { msg("Использование: .bind add <module> <key>"); return; }
         String keyName = parts[parts.length - 1];
         StringBuilder sb = new StringBuilder();
         for (int i = 2; i < parts.length - 1; i++) {
@@ -220,13 +247,13 @@ public class PupsVisualClient implements ClientModInitializer {
         }
         String name = sb.toString().toLowerCase().replace(" ", "");
         int code = keyCodeFromName(keyName);
-        if (code == GLFW.GLFW_KEY_UNKNOWN) { msg("Unknown key: " + keyName); return; }
+        if (code == GLFW.GLFW_KEY_UNKNOWN) { msg("Неизвестная клавиша: " + keyName); return; }
         if (name.startsWith("item:")) {
             itemBinds.put(name.substring(5), code);
-            msg("Bound item " + name.substring(5) + " to " + keyName);
+            msg("Предмет " + name.substring(5) + " привязан к " + keyName);
         } else {
             binds.put(name, code);
-            msg("Bound " + name + " to " + keyName);
+            msg("Модуль " + name + " привязан к " + keyName);
         }
     }
 
@@ -279,6 +306,8 @@ public class PupsVisualClient implements ClientModInitializer {
         else if (name.equals("attackaura")) flip(11);
         else if (name.equals("airstuck")) flip(12);
         else if (name.equals("serverhelper")) flip(13);
+        else if (name.equals("triggerbot") || name.equals("триггербот")) flip(14);
+        else if (name.equals("aimassist") || name.equals("аимассист")) flip(15);
     }
         private static void selectSlot(Player p, int i) {
         try {
@@ -307,7 +336,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 }
             }
         }
-        if (mc.player != null) mc.player.displayClientMessage(Component.literal("Item not found: " + name), false);
+        if (mc.player != null) mc.player.displayClientMessage(Component.literal("Предмет не найден: " + name), false);
     }
 
     private static LivingEntity findTarget(Minecraft mc) {
@@ -338,6 +367,51 @@ public class PupsVisualClient implements ClientModInitializer {
         }
         return best;
     }
+
+    private static void runTriggerBot(Minecraft mc) {
+        if (mc.player == null || mc.level == null || mc.gameMode == null) return;
+        if (!(mc.hitResult instanceof EntityHitResult hit)) return;
+        if (!(hit.getEntity() instanceof LivingEntity entity)) return;
+        if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return;
+        if (mc.player.distanceTo(entity) > triggerRange) return;
+        if (triggerPlayersOnly && !(entity instanceof Player)) return;
+        if (!mc.player.hasLineOfSight(entity)) return;
+        if (mc.player.getAttackStrengthScale(0.5f) < 1.0f) return;
+        mc.gameMode.attack(mc.player, entity);
+        mc.player.swing(InteractionHand.MAIN_HAND);
+    }
+
+    private static void runAimAssist(Minecraft mc) {
+        if (mc.player == null || mc.level == null) return;
+        if (aimOnlyWhileAttacking && GLFW.glfwGetMouseButton(GLFW.glfwGetCurrentContext(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) return;
+        LivingEntity t = findNearestAimTarget(mc, aimRange);
+        if (t == null) return;
+        double dx = t.getX() - mc.player.getX();
+        double dy = t.getEyeY() - mc.player.getEyeY();
+        double dz = t.getZ() - mc.player.getZ();
+        double dxz = Math.sqrt(dx * dx + dz * dz);
+        float yaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        float pitch = (float)(-Math.toDegrees(Math.atan2(dy, dxz)));
+        float max = (float)Math.max(0.5, Math.min(aimStrength, 25.0));
+        float yd = wrap(yaw - mc.player.getYRot());
+        float pd = pitch - mc.player.getXRot();
+        mc.player.setYRot(mc.player.getYRot() + clamp(yd, -max, max));
+        mc.player.setXRot(mc.player.getXRot() + clamp(pd, -max, max));
+    }
+
+    private static LivingEntity findNearestAimTarget(Minecraft mc, double range) {
+        LivingEntity best = null;
+        double bestDist = range;
+        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(range))) {
+            if (e == mc.player || !e.isAlive() || e.isSpectator() || !mc.player.hasLineOfSight(e)) continue;
+            if (!(e instanceof Player)) continue;
+            double d = mc.player.distanceTo(e);
+            if (d < bestDist) { bestDist = d; best = e; }
+        }
+        return best;
+    }
+
+    private static float clamp(float value, float min, float max) { return Math.max(min, Math.min(max, value)); }
 
     private static void attackTarget(Minecraft mc, LivingEntity t) {
         if (mc.player == null) return;
@@ -426,7 +500,7 @@ public class PupsVisualClient implements ClientModInitializer {
             double rad = Math.toRadians(a - 90);
             int x = cx + (int) (Math.cos(rad) * swingSize);
             int y = cy + (int) (Math.sin(rad) * swingSize);
-            g.fill(x, y, x + 1, y + 1, 0xFF55FFFF);
+            g.fill(x, y, x + 1, y + 1, visualColor);
         }
     }
 
@@ -447,6 +521,8 @@ public class PupsVisualClient implements ClientModInitializer {
         for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(espRange))) {
             if (e == mc.player) continue;
             if (!e.isAlive()) continue;
+            if (e instanceof Player && !espPlayers) continue;
+            if (!(e instanceof Player) && !espMobs) continue;
             int[] pos = screenPos(mc, e.getX(), e.getY() + e.getBbHeight() / 2.0, e.getZ(), w, h);
             if (pos == null) continue;
             double dx = pos[0] - cx;
@@ -459,11 +535,11 @@ public class PupsVisualClient implements ClientModInitializer {
             int y1 = (int) (cy + ny * 14);
             int x2 = (int) (cx + nx * 42);
             int y2 = (int) (cy + ny * 42);
-            drawLine(g, x1, y1, x2, y2, 0xFF55FFFF);
+            drawLine(g, x1, y1, x2, y2, visualColor);
             double px = -ny;
             double py = nx;
-            drawLine(g, (int) (x2 + nx * 6), (int) (y2 + ny * 6), (int) (x2 + px * 5), (int) (y2 + py * 5), 0xFF55FFFF);
-            drawLine(g, (int) (x2 + nx * 6), (int) (y2 + ny * 6), (int) (x2 - px * 5), (int) (y2 - py * 5), 0xFF55FFFF);
+            drawLine(g, (int) (x2 + nx * 6), (int) (y2 + ny * 6), (int) (x2 + px * 5), (int) (y2 + py * 5), visualColor);
+            drawLine(g, (int) (x2 + nx * 6), (int) (y2 + ny * 6), (int) (x2 - px * 5), (int) (y2 - py * 5), visualColor);
         }
     }
 
@@ -480,7 +556,7 @@ public class PupsVisualClient implements ClientModInitializer {
         for (Player p : mc.level.players()) {
             if (p != mc.player) drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, 0xFFFF5555, 2);
         }
-        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(50.0))) {
+        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(radarRange))) {
             if (e instanceof Player) continue;
             if (!e.isAlive()) continue;
             drawRadarDot(g, mc, e.getX(), e.getZ(), rx, ry, r, 0xFFFFAA55, 1);
@@ -490,12 +566,12 @@ public class PupsVisualClient implements ClientModInitializer {
     private static void drawRadarDot(GuiGraphics g, Minecraft mc, double wx, double wz, int rx, int ry, int r, int col, int size) {
         double dx = wx - mc.player.getX();
         double dz = wz - mc.player.getZ();
-        if (Math.hypot(dx, dz) > 50.0) return;
+        if (Math.hypot(dx, dz) > radarRange) return;
         float yaw = (float) Math.toRadians(mc.player.getYRot());
         float sin = (float) Math.sin(yaw);
         float cos = (float) Math.cos(yaw);
-        int px = rx + (int) ((-dx * cos - dz * sin) / 50.0 * r);
-        int py = ry + (int) ((-dx * sin + dz * cos) / 50.0 * r);
+        int px = rx + (int) ((-dx * cos - dz * sin) / radarRange * r);
+        int py = ry + (int) ((-dx * sin + dz * cos) / radarRange * r);
         g.fill(px - size, py - size, px + size, py + size, col);
     }
 
@@ -529,7 +605,7 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(tx, ty, tx + 150, ty + 50, 0xCC15151A);
         g.fill(tx, ty, tx + 3, ty + 50, 0xFFFF5555);
         g.drawString(mc.font, target.getName().getString(), tx + 8, ty + 6, 0xFFFFFFFF, true);
-        g.drawString(mc.font, String.format(Locale.ROOT, "HP: %.1f Dist: %.1fm", target.getHealth(), dist), tx + 8, ty + 18, 0xFFAAAAAA, true);
+        g.drawString(mc.font, String.format(Locale.ROOT, "Здоровье: %.1f Дистанция: %.1fм", target.getHealth(), dist), tx + 8, ty + 18, 0xFFAAAAAA, true);
         float ratio = target.getHealth() / Math.max(1.0f, target.getMaxHealth());
         g.fill(tx + 8, ty + 34, tx + 142, ty + 40, 0xFF333333);
         g.fill(tx + 8, ty + 34, tx + 8 + (int) (134 * ratio), ty + 40, 0xFF55FF55);
@@ -541,6 +617,8 @@ public class PupsVisualClient implements ClientModInitializer {
         for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(espRange))) {
             if (e == mc.player) continue;
             if (!e.isAlive()) continue;
+            if (e instanceof Player && !espPlayers) continue;
+            if (!(e instanceof Player) && !espMobs) continue;
             int[] hd = screenPos(mc, e.getX(), e.getY() + e.getBbHeight() + 0.15, e.getZ(), w, h);
             int[] ft = screenPos(mc, e.getX(), e.getY(), e.getZ(), w, h);
             if (hd == null) continue;
@@ -549,199 +627,203 @@ public class PupsVisualClient implements ClientModInitializer {
             int bw = Math.max(10, bh / 2);
             int x1 = hd[0] - bw / 2;
             int x2 = hd[0] + bw / 2;
-            g.fill(x1, hd[1], x1 + 4, hd[1] + 1, 0xFFFF5555);
-            g.fill(x2 - 4, hd[1], x2, hd[1] + 1, 0xFFFF5555);
-            g.fill(x1, ft[1] - 1, x1 + 4, ft[1], 0xFFFF5555);
-            g.fill(x2 - 4, ft[1] - 1, x2, ft[1], 0xFFFF5555);
+            g.fill(x1, hd[1], x1 + 4, hd[1] + 1, visualColor);
+            g.fill(x2 - 4, hd[1], x2, hd[1] + 1, visualColor);
+            g.fill(x1, ft[1] - 1, x1 + 4, ft[1], visualColor);
+            g.fill(x2 - 4, ft[1] - 1, x2, ft[1], visualColor);
         }
     }
 
     public static class Menu extends Screen {
+        private static final int ROW_H = 24;
+        private static final int ROW_W = 310;
         private int scrollOffset = 0;
         private int maxScroll = 0;
 
-        public Menu() {
-            super(Component.literal("Pups Visual"));
-        }
+        public Menu() { super(Component.literal("Pups Visual")); }
 
         @Override
         protected void init() {
-            int cw = 300;
-            int bh = 20;
-            int gap = 3;
-            int rh = bh + gap;
-            int total = 36 * rh + 20;
-            maxScroll = Math.max(0, total - 300);
-            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
-            if (scrollOffset < 0) scrollOffset = 0;
-            int x = (this.width - cw) / 2;
-            int startY = 40 - scrollOffset;
-            int idx = 0;
-
+            clearWidgets();
+            int x = (width - ROW_W) / 2;
+            int top = 48;
+            int bottom = height - 34;
+            maxScroll = Math.max(0, NAMES.length * ROW_H - (bottom - top));
+            scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
             for (int i = 0; i < NAMES.length; i++) {
-                final int fi = i;
-                int y = startY + idx * rh;
-                if (y >= 36 && y <= 340) {
-                    String lbl = (ON[fi] ? "[ON] " : "[OFF] ") + NAMES[fi];
-                    Button b = Button.builder(Component.literal(lbl), btn -> {
-                        flip(fi);
-                        btn.setMessage(Component.literal((ON[fi] ? "[ON] " : "[OFF] ") + NAMES[fi]));
-                    }).bounds(x, y, cw, bh).build();
-                    this.addRenderableWidget(b);
+                final int index = i;
+                int y = top + i * ROW_H - scrollOffset;
+                if (y < top - ROW_H || y > bottom) continue;
+                Button b = Button.builder(Component.literal((ON[i] ? "[ON]  " : "[OFF] ") + NAMES[i] + "   (ПКМ — настройки)"),
+                    btn -> { flip(index); btn.setMessage(Component.literal((ON[index] ? "[ON]  " : "[OFF] ") + NAMES[index] + "   (ПКМ — настройки)")); })
+                    .bounds(x, y, ROW_W, 20).build();
+                addRenderableWidget(b);
+            }
+            Button close = Button.builder(Component.literal("Закрыть [ESC]"), b -> onClose())
+                .bounds((width - 120) / 2, height - 27, 120, 20).build();
+            addRenderableWidget(close);
+        }
+
+        @Override
+        public boolean mouseClicked(double mx, double my, int button) {
+            if (button == 1) {
+                int x = (width - ROW_W) / 2;
+                int top = 48;
+                int bottom = height - 34;
+                if (mx >= x && mx <= x + ROW_W && my >= top && my <= bottom) {
+                    int index = (int) ((my - top + scrollOffset) / ROW_H);
+                    if (index >= 0 && index < NAMES.length) {
+                        if (index == 12) Minecraft.getInstance().setScreen(new AirStuckSettings(this));
+                        else if (index == 11) Minecraft.getInstance().setScreen(new AttackAuraSettings(this));
+                        else if (index == 14) Minecraft.getInstance().setScreen(new TriggerBotSettings(this));
+                        else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
+                        else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
+                        return true;
+                    }
                 }
-                idx++;
             }
-
-            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Range: " + fmt(kaRange), () -> {
-                if (kaRange >= 8.0) kaRange = 3.0;
-                else if (kaRange >= 6.0) kaRange = 8.0;
-                else if (kaRange >= 4.5) kaRange = 6.0;
-                else kaRange = 4.5;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Target: " + tgtName(), () -> {
-                kaTarget = (kaTarget + 1) % 3;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "KA FOV: " + (int) kaFov, () -> {
-                if (kaFov >= 360.0) kaFov = 180.0;
-                else if (kaFov >= 180.0) kaFov = 90.0;
-                else if (kaFov >= 90.0) kaFov = 60.0;
-                else kaFov = 360.0;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Charge: " + fmt(kaCharge), () -> {
-                if (kaCharge >= 0.95) kaCharge = 0.7;
-                else if (kaCharge >= 0.85) kaCharge = 1.0;
-                else if (kaCharge >= 0.75) kaCharge = 0.9;
-                else kaCharge = 0.8;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Swing: " + (kaSwing ? "ON" : "OFF"), () -> {
-                kaSwing = !kaSwing;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Rot: " + (kaSmooth ? "Smooth" : "Instant"), () -> {
-                kaSmooth = !kaSmooth;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Size: " + chSize, () -> {
-                if (chSize >= 8) chSize = 2;
-                else if (chSize >= 6) chSize = 8;
-                else if (chSize >= 4) chSize = 6;
-                else chSize = 4;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Gap: " + chGap, () -> {
-                if (chGap >= 6) chGap = 2;
-                else chGap += 2;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Color: " + colName(), () -> {
-                chColor = (chColor + 1) % 5;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Style: " + styleName(), () -> {
-                  chStyle = (chStyle + 1) % 3;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "FastEXP Radius: " + fmt(fastExpRadius), () -> {
-                if (fastExpRadius >= 24.0) fastExpRadius = 8.0;
-                else if (fastExpRadius >= 16.0) fastExpRadius = 24.0;
-                else fastExpRadius = 16.0;
-            });
-            idx = addToggle(x, startY, idx, rh, cw, bh, "Swing Size: " + swingSize, () -> {
-                if (swingSize >= 34) swingSize = 16;
-                else swingSize += 6;
-            });
-
-            idx = addAction(x, startY, idx, rh, cw, bh, "Use Snowball", "snowball");
-            idx = addAction(x, startY, idx, rh, cw, bh, "Use Wind Charge", "wind_charge");
-            idx = addAction(x, startY, idx, rh, cw, bh, "Use Glow Dust", "glowstone");
-            idx = addAction(x, startY, idx, rh, cw, bh, "Use Potion", "potion");
-            idx = addAction(x, startY, idx, rh, cw, bh, "Use Powder Snow", "powder_snow");
-
-            int cy = startY + idx * rh;
-            if (cy >= 36 && cy <= 340) {
-                Button close = Button.builder(Component.literal("Close [ESC]"), btn -> this.onClose())
-                    .bounds(x, cy, cw, bh).build();
-                this.addRenderableWidget(close);
-            }
-        }
-
-        private int addToggle(int x, int startY, int idx, int rh, int cw, int bh, String label, Runnable action) {
-            int y = startY + idx * rh;
-            if (y >= 36 && y <= 340) {
-                Button b = Button.builder(Component.literal(label), btn -> {
-                    action.run();
-                    btn.setMessage(Component.literal(labelFor(label)));
-                }).bounds(x, y, cw, bh).build();
-                this.addRenderableWidget(b);
-            }
-            return idx + 1;
-        }
-
-        private int addAction(int x, int startY, int idx, int rh, int cw, int bh, String label, String itemName) {
-            int y = startY + idx * rh;
-            if (y >= 36 && y <= 340) {
-                Button b = Button.builder(Component.literal(label), btn -> useItemByName(itemName))
-                    .bounds(x, y, cw, bh).build();
-                this.addRenderableWidget(b);
-            }
-            return idx + 1;
-        }
-
-        private String labelFor(String oldLabel) {
-            if (oldLabel.startsWith("KA Range")) return "KA Range: " + fmt(kaRange);
-            if (oldLabel.startsWith("KA Target")) return "KA Target: " + tgtName();
-            if (oldLabel.startsWith("KA FOV")) return "KA FOV: " + (int) kaFov;
-            if (oldLabel.startsWith("KA Charge")) return "KA Charge: " + fmt(kaCharge);
-            if (oldLabel.startsWith("KA Swing")) return "KA Swing: " + (kaSwing ? "ON" : "OFF");
-            if (oldLabel.startsWith("KA Rot")) return "KA Rot: " + (kaSmooth ? "Smooth" : "Instant");
-            if (oldLabel.startsWith("CH Size")) return "CH Size: " + chSize;
-            if (oldLabel.startsWith("CH Gap")) return "CH Gap: " + chGap;
-            if (oldLabel.startsWith("CH Color")) return "CH Color: " + colName();
-            if (oldLabel.startsWith("CH Style")) return "CH Style: " + styleName();
-            if (oldLabel.startsWith("FastEXP")) return "FastEXP Radius: " + fmt(fastExpRadius);
-            if (oldLabel.startsWith("Swing Size")) return "Swing Size: " + swingSize;
-            return oldLabel;
+            return super.mouseClicked(mx, my, button);
         }
 
         @Override
         public boolean mouseScrolled(double mx, double my, double hx, double vy) {
-            scrollOffset -= (int) (vy * 25);
-            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
-            if (scrollOffset < 0) scrollOffset = 0;
-            this.rebuildWidgets();
+            scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset - (int)(vy * 28)));
+            rebuildWidgets();
             return true;
         }
 
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
-            g.fill(0, 0, this.width, this.height, 0x99000000);
-            g.fill(0, 0, this.width, 34, 0xCC15151A);
-            g.fill(0, 34, this.width, 36, 0xFF5AA0FF);
-            g.drawString(this.font, "Pups Visual - Menu (scroll)", 10, 12, 0xFFFFFFFF, true);
+            renderBackground(g, mx, my, delta);
+            g.fill(0, 0, width, height, 0x99000000);
+            g.fill(0, 0, width, 38, 0xCC15151A);
+            g.fill(0, 38, width, 40, 0xFF5AA0FF);
+            g.drawCenteredString(font, "Pups Visual — модули", width / 2, 13, 0xFFFFFFFF);
+            g.drawCenteredString(font, "ЛКМ — вкл/выкл   •   ПКМ — настройки", width / 2, height - 43, 0xFFBBBBBB);
             super.render(g, mx, my, delta);
         }
-
-        @Override
-        public boolean isPauseScreen() {
-            return false;
-        }
-
-        private static String fmt(double v) {
-            return String.format(Locale.ROOT, "%.1f", v);
-        }
-
-        private static String tgtName() {
-            if (kaTarget == 0) return "All";
-            if (kaTarget == 1) return "Players";
-            return "Mobs";
-        }
-
-        private static String colName() {
-            if (chColor == 1) return "Green";
-            if (chColor == 2) return "Red";
-            if (chColor == 3) return "White";
-            if (chColor == 4) return "Yellow";
-            return "Cyan";
-        }
-
-        private static String styleName() {
-            if (chStyle == 1) return "Dot";
-            if (chStyle == 2) return "Circle";
-            return "Cross";
-        }
+        @Override public boolean isPauseScreen() { return false; }
     }
+
+    private static class ModuleSettings extends Screen {
+        protected final Screen parent;
+        protected final int module;
+        ModuleSettings(Screen parent, int module) { super(Component.literal("Настройки")); this.parent = parent; this.module = module; }
+        private void addToggle(int x, int y, String label, java.util.function.BooleanSupplier get, java.util.function.Consumer<Boolean> set) {
+            Button b = Button.builder(Component.literal(label + ": " + (get.getAsBoolean() ? "ВКЛ" : "ВЫКЛ")), btn -> {
+                set.accept(!get.getAsBoolean()); btn.setMessage(Component.literal(label + ": " + (get.getAsBoolean() ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 290, 20).build(); addRenderableWidget(b);
+        }
+        private void addCycle(int x, int y, String label, java.util.function.Supplier<String> value, Runnable action) {
+            Button b = Button.builder(Component.literal(label + ": " + value.get()), btn -> { action.run(); btn.setMessage(Component.literal(label + ": " + value.get())); }).bounds(x,y,290,20).build(); addRenderableWidget(b);
+        }
+        @Override protected void init() {
+            int x=width/2-145, y=55;
+            switch (module) {
+                case 0 -> { addToggle(x,y,"Показывать ФПС",()->hudFps,v->hudFps=v); y+=25; addToggle(x,y,"Показывать время",()->hudTime,v->hudTime=v); y+=25; addToggle(x,y,"Показывать координаты",()->hudCoords,v->hudCoords=v); }
+                case 1 -> addCycle(x,y,"Цвет водяного знака",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();});
+                case 2 -> addCycle(x,y,"Цвет списка модулей",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();});
+                case 3 -> addCycle(x,y,"Яркость",()->fmt(gammaValue),()->gammaValue=gammaValue>=200?50:gammaValue+25);
+                case 4 -> addCycle(x,y,"Радиус подбора опыта",()->fmt(fastExpRadius),()->fastExpRadius=fastExpRadius>=32?4:fastExpRadius+4);
+                case 5,6 -> { addCycle(x,y,"Дальность",()->fmt(espRange),()->espRange=espRange>=120?20:espRange+20); y+=25; addToggle(x,y,"Игроки и мобы",()->espPlayers&&espMobs,v->{espPlayers=v;espMobs=v;}); y+=25; addCycle(x,y,"Цвет",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();}); }
+                case 7 -> { addCycle(x,y,"Радиус радара",()->fmt(radarRange),()->radarRange=radarRange>=100?20:radarRange+10); y+=25; addCycle(x,y,"Цвет точек",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();}); }
+                case 8 -> addCycle(x,y,"Положение HUD",()->"справа снизу",()->{});
+                case 9 -> { addCycle(x,y,"Размер прицела",()->String.valueOf(chSize),()->chSize=chSize>=10?2:chSize+2); y+=25; addCycle(x,y,"Промежуток",()->String.valueOf(chGap),()->chGap=chGap>=10?0:chGap+2); y+=25; addCycle(x,y,"Цвет",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();}); y+=25; addCycle(x,y,"Стиль",()->styleNameRu(),()->chStyle=(chStyle+1)%3); }
+                case 10 -> { addCycle(x,y,"Размер анимации",()->String.valueOf(swingSize),()->swingSize=swingSize>=40?10:swingSize+5); y+=25; addCycle(x,y,"Цвет анимации",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();}); }
+                case 13 -> addCycle(x,y,"Помощник сервера",()->"настройки чата",()->{});
+                default -> addCycle(x,y,"Нет дополнительных параметров",()->"—",()->{});
+            }
+            addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,height-45,290,20).build());
+        }
+        @Override public void render(GuiGraphics g,int mx,int my,float delta) { g.fill(0,0,width,height,0xCC101016); g.drawCenteredString(font,"Настройки: "+NAMES[module],width/2,25,0xFFFFFFFF); super.render(g,mx,my,delta); }
+        @Override public boolean isPauseScreen(){return false;}
+    }
+
+    private static class AttackAuraSettings extends Screen {
+        private final Screen parent;
+        AttackAuraSettings(Screen parent) { super(Component.literal("Настройки килл-ауры")); this.parent = parent; }
+        @Override protected void init() {
+            int x=width/2-145, y=48;
+            addRenderableWidget(Button.builder(Component.literal("Профиль HolyTime (без обхода античита)"), b -> {
+                kaRange=3.0; kaFov=90.0; kaCharge=1.0; kaTarget=1; kaSwing=true; kaSmooth=true;
+                b.setMessage(Component.literal("Профиль HolyTime применён"));
+            }).bounds(x,y,290,20).build()); y+=25;
+            addRenderableWidget(Button.builder(Component.literal("Дальность: " + fmt(kaRange)), b -> {
+                kaRange = kaRange >= 6 ? 2 : Math.min(6, kaRange + 1); b.setMessage(Component.literal("Дальность: " + fmt(kaRange)));
+            }).bounds(x,y,290,20).build()); y+=27;
+            addRenderableWidget(Button.builder(Component.literal("Тип целей: " + tgtName()), b -> {
+                kaTarget=(kaTarget+1)%3; b.setMessage(Component.literal("Тип целей: " + tgtName()));
+            }).bounds(x,y,290,20).build()); y+=27;
+            addRenderableableFov(x,y); y+=27;
+            addRenderableWidget(Button.builder(Component.literal("Заряд удара: " + fmt(kaCharge)), b -> {
+                kaCharge = kaCharge >= 1 ? 0.5 : Math.min(1, kaCharge + 0.1); b.setMessage(Component.literal("Заряд удара: " + fmt(kaCharge)));
+            }).bounds(x,y,290,20).build()); y+=27;
+            addRenderableWidget(Button.builder(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")), b -> {
+                kaSwing=!kaSwing; b.setMessage(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x,y,290,20).build()); y+=27;
+            addRenderableWidget(Button.builder(Component.literal("Наведение: " + (kaSmooth ? "Плавный" : "Мгновенный")), b -> {
+                kaSmooth=!kaSmooth; b.setMessage(Component.literal("Наведение: " + (kaSmooth ? "Плавный" : "Мгновенный")));
+            }).bounds(x,y,290,20).build()); y+=27;
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());
+        }
+        private void addRenderableableFov(int x,int y) {
+            addRenderableWidget(Button.builder(Component.literal("Угол обзора: " + (int)kaFov), b -> {
+                kaFov = kaFov >= 360 ? 60 : kaFov + 60; b.setMessage(Component.literal("Угол обзора: " + (int)kaFov));
+            }).bounds(x,y,290,20).build());
+        }
+        @Override public void render(GuiGraphics g,int mx,int my,float delta) {
+            g.fill(0,0,width,height,0xCC101016);
+            g.drawCenteredString(font,"Килл-аура — настройки",width/2,32,0xFFFFFFFF);
+            super.render(g,mx,my,delta);
+        }
+        @Override public boolean isPauseScreen() { return false; }
+    }
+
+    private static class TriggerBotSettings extends Screen {
+        private final Screen parent;
+        TriggerBotSettings(Screen parent){super(Component.literal("Настройки триггер-бота"));this.parent=parent;}
+        @Override protected void init(){ int x=width/2-145,y=70;
+            addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(triggerRange)),b->{triggerRange=triggerRange>=6?2:triggerRange+0.5;b.setMessage(Component.literal("Дальность: "+fmt(triggerRange)));}).bounds(x,y,290,20).build()); y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Только игроки: "+(triggerPlayersOnly?"ВКЛ":"ВЫКЛ")),b->{triggerPlayersOnly=!triggerPlayersOnly;b.setMessage(Component.literal("Только игроки: "+(triggerPlayersOnly?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build()); y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build()); }
+        @Override public void render(GuiGraphics g,int mx,int my,float d){g.fill(0,0,width,height,0xCC101016);g.drawCenteredString(font,"Триггер-бот — атака цели под прицелом",width/2,35,0xFFFFFFFF);super.render(g,mx,my,d);}
+        @Override public boolean isPauseScreen(){return false;}
+    }
+
+    private static class AimAssistSettings extends Screen {
+        private final Screen parent;
+        AimAssistSettings(Screen parent){super(Component.literal("Настройки аим-ассиста"));this.parent=parent;}
+        @Override protected void init(){int x=width/2-145,y=65;
+            addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(aimRange)),b->{aimRange=aimRange>=6?2:aimRange+0.5;b.setMessage(Component.literal("Дальность: "+fmt(aimRange)));}).bounds(x,y,290,20).build());y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Скорость наведения: "+fmt(aimStrength)),b->{aimStrength=aimStrength>=20?2:aimStrength+2;b.setMessage(Component.literal("Скорость наведения: "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")),b->{aimOnlyWhileAttacking=!aimOnlyWhileAttacking;b.setMessage(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build());y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());}
+        @Override public void render(GuiGraphics g,int mx,int my,float d){g.fill(0,0,width,height,0xCC101016);g.drawCenteredString(font,"Аим-ассист — плавное наведение на игроков",width/2,30,0xFFFFFFFF);super.render(g,mx,my,d);}
+        @Override public boolean isPauseScreen(){return false;}
+    }
+
+    private static class AirStuckSettings extends Screen {
+        private final Screen parent;
+        AirStuckSettings(Screen parent) { super(Component.literal("Настройки аир-стака")); this.parent=parent; }
+        @Override protected void init() {
+            addRenderableWidget(Button.builder(Component.literal("Состояние: " + (ON[12] ? "ВКЛ" : "ВЫКЛ")), b -> {
+                flip(12); b.setMessage(Component.literal("Состояние: " + (ON[12] ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(width/2-140, height/2-10, 280, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
+                .bounds(width/2-140,height/2+20,280,20).build());
+        }
+        @Override public void render(GuiGraphics g,int mx,int my,float delta) {
+            g.fill(0,0,width,height,0xCC101016);
+            g.drawCenteredString(font,"Аир-стак — заморозка движения и гравитации",width/2,height/2-45,0xFFFFFFFF);
+            super.render(g,mx,my,delta);
+        }
+        @Override public boolean isPauseScreen() { return false; }
+    }
+
+    private static String fmt(double v) { return String.format(Locale.ROOT, "%.1f", v); }
+    private static String tgtName() { return kaTarget == 0 ? "Все" : kaTarget == 1 ? "Игроки" : "Мобы"; }
+    private static String colName() { return switch(chColor) { case 1 -> "Зелёный"; case 2 -> "Красный"; case 3 -> "Белый"; case 4 -> "Жёлтый"; default -> "Голубой"; }; }
+    private static String styleName() { return chStyle == 1 ? "Точка" : chStyle == 2 ? "Круг" : "Крест"; }
+    private static String styleNameRu() { return styleName(); }
+
 }
