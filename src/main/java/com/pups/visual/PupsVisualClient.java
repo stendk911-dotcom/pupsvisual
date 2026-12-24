@@ -576,7 +576,172 @@ private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
     g.fill(tx + 8, ty + 32, tx + 8 + (int) (126 * ratio), ty + 38, 0xFF55FF55);
 }
 
-    private static void drawEsp(GuiGraphics g, Minecraft mc, int w, int h) {
+    private static int[] proj(Minecraft mc, double wx, double wy, double wz, int width, int height) {
+    if (mc.player == null) return null;
+    if (mc.options == null) return null;
+    Vec3 eye = mc.player.getEyePosition();
+    Vec3 fwd = mc.player.getViewVector(1.0f);
+    Vec3 up0 = new Vec3(0.0, 1.0, 0.0);
+    Vec3 right = fwd.cross(up0);
+    if (right.lengthSqr() < 1.0E-4) right = new Vec3(1.0, 0.0, 0.0);
+    else right = right.normalize();
+    Vec3 up = right.cross(fwd).normalize();
+    Vec3 delta = new Vec3(wx - eye.x, wy - eye.y, wz - eye.z);
+    double df = delta.dot(fwd);
+    if (df <= 0.1) return null;
+    double fov = mc.options.fov().get();
+    double scale = (height / 2.0) / Math.tan(Math.toRadians(fov) / 2.0);
+    int sx = (int) (width / 2.0 + (delta.dot(right) / df) * scale);
+    int sy = (int) (height / 2.0 - (delta.dot(up) / df) * scale);
+    return new int[]{sx, sy};
+}
+
+private static void drawCross(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (!ON[10]) return;
+    int cx = w / 2;
+    int cy = h / 2;
+    int col = crossColor();
+    if (chStyle == 0) {
+        g.fill(cx - chGap - chSize, cy, cx - chGap, cy + 1, col);
+        g.fill(cx + chGap, cy, cx + chGap + chSize, cy + 1, col);
+        g.fill(cx, cy - chGap - chSize, cx + 1, cy - chGap, col);
+        g.fill(cx, cy + chGap, cx + 1, cy + chGap + chSize, col);
+    } else if (chStyle == 1) {
+        g.fill(cx - 1, cy - 1, cx + 2, cy + 2, col);
+    } else {
+        int r = chSize + chGap;
+        for (int a = 0; a < 360; a += 10) {
+            double rad = Math.toRadians(a);
+            int x = cx + (int) (Math.cos(rad) * r);
+            int y = cy + (int) (Math.sin(rad) * r);
+            g.fill(x, y, x + 1, y + 1, col);
+        }
+    }
+}
+
+private static int crossColor() {
+    if (chColor == 1) return 0xFF55FF55;
+    if (chColor == 2) return 0xFFFF5555;
+    if (chColor == 3) return 0xFFFFFFFF;
+    if (chColor == 4) return 0xFFFFFF55;
+    return 0xFF55FFFF;
+}
+
+private static void drawSwing(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (!ON[11]) return;
+    if (mc.player == null) return;
+    if (!mc.player.swinging) return;
+    int cx = w / 2;
+    int cy = h / 2;
+    int r = 22;
+    for (int a = -40; a <= 40; a += 4) {
+        double rad = Math.toRadians(a - 90);
+        int x = cx + (int) (Math.cos(rad) * r);
+        int y = cy + (int) (Math.sin(rad) * r);
+        g.fill(x, y, x + 1, y + 1, 0xFF55FFFF);
+    }
+}
+
+private static void drawTracers(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (mc.player == null) return;
+    if (mc.level == null) return;
+    int cx = w / 2;
+    int cy = h / 2;
+    for (Player p : mc.level.players()) {
+        if (p == mc.player) continue;
+        if (mc.player.distanceTo(p) > espRange) continue;
+        int[] hd = proj(mc, p.getX(), p.getY() + p.getBbHeight() + 0.15, p.getZ(), w, h);
+        if (hd == null) continue;
+        double dx = hd[0] - cx;
+        double dy = hd[1] - cy;
+        double len = Math.sqrt(dx * dx + dy * dy);
+        if (len < 10.0) continue;
+        double nx = dx / len;
+        double ny = dy / len;
+        int x1 = (int) (cx + nx * 12);
+        int y1 = (int) (cy + ny * 12);
+        int x2 = (int) (cx + nx * 38);
+        int y2 = (int) (cy + ny * 38);
+        for (int i = 0; i <= 20; i++) {
+            float t = i / 20.0f;
+            int lx = (int) (x1 + (x2 - x1) * t);
+            int ly = (int) (y1 + (y2 - y1) * t);
+            g.fill(lx, ly, lx + 1, ly + 1, 0xFF55FFFF);
+        }
+        double px = -ny;
+        double py = nx;
+        drawLine(g, (int) (x2 + nx * 6), (int) (y2 + ny * 6), (int) (x2 + px * 5), (int) (y2 + py * 5), 0xFF55FFFF);
+        drawLine(g, (int) (x2 + nx * 6), (int) (y2 + ny * 6), (int) (x2 - px * 5), (int) (y2 - py * 5), 0xFF55FFFF);
+    }
+}
+
+private static void drawLine(GuiGraphics g, int x1, int y1, int x2, int y2, int col) {
+    for (int i = 0; i <= 10; i++) {
+        float t = i / 10.0f;
+        int x = (int) (x1 + (x2 - x1) * t);
+        int y = (int) (y1 + (y2 - y1) * t);
+        g.fill(x, y, x + 1, y + 1, col);
+    }
+}
+    private static void drawRadar(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (mc.player == null) return;
+    if (mc.level == null) return;
+    int rx = 68;
+    int ry = h - 68;
+    int r = 52;
+    g.fill(rx - r, ry - r, rx + r, ry + r, 0xAA101016);
+    g.fill(rx - 1, ry - r, rx + 1, ry + r, 0x44FFFFFF);
+    g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
+    g.fill(rx - 2, ry - 2, rx + 2, ry + 2, 0xFF55FFFF);
+    for (Player p : mc.level.players()) {
+        if (p != mc.player) {
+            drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, 0xFFFF5555, 2);
+        }
+    }
+    for (LivingEntity e : mc.level.getEntitiesOfClass(
+            LivingEntity.class, mc.player.getBoundingBox().inflate(50.0))) {
+        if (e instanceof Player) continue;
+        if (!e.isAlive()) continue;
+        drawRadarDot(g, mc, e.getX(), e.getZ(), rx, ry, r, 0xFFFFAA55, 1);
+    }
+}
+
+private static void drawRadarDot(GuiGraphics g, Minecraft mc, double wx, double wz, int rx, int ry, int r, int col, int size) {
+    double dx = wx - mc.player.getX();
+    double dz = wz - mc.player.getZ();
+    if (Math.hypot(dx, dz) > 50.0) return;
+    float yaw = (float) Math.toRadians(mc.player.getYRot());
+    float sin = (float) Math.sin(yaw);
+    float cos = (float) Math.cos(yaw);
+    int px = rx + (int) ((-dx * cos - dz * sin) / 50.0 * r);
+    int py = ry + (int) ((-dx * sin + dz * cos) / 50.0 * r);
+    g.fill(px - size, py - size, px + size, py + size, col);
+}
+
+private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
+    if (mc.player == null) return;
+    if (mc.level == null) return;
+    Player near = null;
+    double best = 20.0;
+    for (Player p : mc.level.players()) {
+        if (p == mc.player) continue;
+        double d = mc.player.distanceTo(p);
+        if (d < best) {
+            best = d;
+            near = p;
+        }
+    }
+    if (near == null) return;
+    int tx = w - 150;
+    int ty = h - 60;
+    g.fill(tx, ty, tx + 142, ty + 48, 0xCC15151A);
+    g.fill(tx, ty, tx + 3, ty + 48, 0xFFFF5555);
+    g.drawString(mc.font, near.getName().getString(), tx + 8, ty + 6, 0xFFFFFFFF, true);
+    g.drawString(mc.font, String.format(Locale.ROOT, "HP: %.1f Dist: %.1fm", near.getHealth(), best), tx + 8, ty + 18, 0xFFAAAAAA, true);
+    float ratio = near.getHealth() / Math.max(1.0f, near.getMaxHealth());
+    g.fill(tx + 8, ty + 32, tx + 134, ty + 38, 0xFF333333);
+    g.fill(tx + 8, ty + 32, tx + 8 + (int) (126 * ratio), ty + 38, 0xFF55FF55);
+}private static void drawEsp(GuiGraphics g, Minecraft mc, int w, int h) {
     if (mc.player == null) return;
     if (mc.level == null) return;
     for (Player p : mc.level.players()) {
