@@ -293,7 +293,7 @@ public class PupsVisualClient implements ClientModInitializer {
         }
     }
 
-    private void msg(String s) {
+    private static void msg(String s) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) mc.player.displayClientMessage(Component.literal(s), false);
     }
@@ -860,6 +860,11 @@ public class PupsVisualClient implements ClientModInitializer {
                 .bounds(width / 2 - 60, height - 29, 120, 20).build());
         }
 
+        // Refresh entry point for sibling screens; Screen.rebuildWidgets() is protected.
+        void refreshMenuWidgets() {
+            rebuildWidgets();
+        }
+
         private void finishBind(int code, String label) {
             if (waitingItemBindName != null) {
                 String itemName = waitingItemBindName;
@@ -1079,7 +1084,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 waitingBindIndex = -1;
                 waitingItemBindName = "mace";
                 Minecraft.getInstance().setScreen(parent);
-                if (parent instanceof Menu menu) menu.rebuildWidgets();
+                if (parent instanceof Menu menu) menu.refreshMenuWidgets();
                 msg("Нажми клавишу или кнопку мыши для использования булавы. ESC отменяет.");
             }).bounds(x, y, 300, 20).build()); y += 30;
             addRenderableWidget(Button.builder(Component.literal("Снять бинд булавы"), b -> {
