@@ -86,6 +86,7 @@ public class PupsVisualClient implements ClientModInitializer {
     private static boolean airStuckApplied = false;
     private static boolean previousNoGravity = false;
     private static int nearbyOrbCount = 0;
+    private static int orbCounterTicks = 0;
     private static int cachedEntityPlayers = 0, cachedEntityMobs = 0;
     private static int entityCounterTicks = 0;
     private static int waitingBindIndex = -1;
@@ -152,8 +153,16 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[3]) {
                 if (client.options != null) client.options.gamma().set(gammaValue);
             }
-            if (ON[4]) nearbyOrbCount = countNearbyOrbs(client.level, client.player, fastExpRadius);
-            else nearbyOrbCount = 0;
+            if (ON[4]) {
+                // XP counter is intentionally throttled: entity queries are not needed every tick.
+                if (++orbCounterTicks >= 5) {
+                    orbCounterTicks = 0;
+                    nearbyOrbCount = countNearbyOrbs(client.level, client.player, fastExpRadius);
+                }
+            } else {
+                nearbyOrbCount = 0;
+                orbCounterTicks = 0;
+            }
             if (ON[18] && ++entityCounterTicks >= 10) {
                 entityCounterTicks = 0;
                 cachedEntityPlayers = 0;
@@ -767,8 +776,8 @@ public class PupsVisualClient implements ClientModInitializer {
             {13}                          // Miscellaneous
         };
         private static final String[] GROUP_NAMES = {"COMBAT", "MOVEMENT", "VISUALS", "PLAYER", "MISC"};
-        private static final int ACCENT = 0xFF65B8FF;
-        private static final int PANEL = 0xE8171B25;
+        private static final int ACCENT = 0xFF48C5FF;
+        private static final int PANEL = 0x88305F91;
         private static final int ROW = 25;
 
         public Menu() { super(Component.literal("Pups Visual")); }
@@ -906,7 +915,7 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
             renderBackground(g, mx, my, delta);
-            g.fill(0, 0, width, height, 0x99070A10);
+            g.fill(0, 0, width, height, 0x44001838);
             int gap = 8;
             int side = 18;
             int panelW = Math.max(118, Math.min(220, (width - side * 2 - gap * 4) / 5));
@@ -917,15 +926,20 @@ public class PupsVisualClient implements ClientModInitializer {
                 int x = left + i * (panelW + gap);
                 int rows = GROUPS[i].length;
                 int bottom = top + 32 + rows * ROW + 8;
+                // Layered translucent blue panels with a subtle shadow and bright edge.
+                g.fill(x + 2, top + 3, x + panelW + 2, bottom + 3, 0x44000008);
                 g.fill(x, top, x + panelW, bottom, PANEL);
-                g.fill(x, top, x + panelW, top + 27, 0xFF202A3A);
+                g.fill(x + 2, top + 27, x + panelW - 1, top + 28, 0x884FC8FF);
+                g.fill(x, top, x + panelW, top + 27, 0xAA174C7A);
                 g.fill(x, top, x + 2, bottom, ACCENT);
+                g.fill(x + panelW - 1, top + 1, x + panelW, bottom - 1, 0x553DADEB);
                 g.drawCenteredString(font, GROUP_NAMES[i], x + panelW / 2, top + 9, 0xFFF2F6FF);
             }
-            g.fill(0, 0, width, 43, 0xEE10151F);
+            g.fill(0, 0, width, 43, 0xAA102F52);
             g.fill(0, 42, width, 44, ACCENT);
-            g.drawCenteredString(font, "PUPS VISUAL  /  CLIENT", width / 2, 10, 0xFFFFFFFF);
-            g.drawCenteredString(font, (waitingBindIndex >= 0 || waitingItemBindName != null) ? "Нажми клавишу или кнопку мыши · колесо = средняя кнопка · ESC отмена" : "Выбери модуль · ⚙ настройки · назначай клавиши и кнопки мыши", width / 2, 27, 0xFFB8C5D8);
+            g.fill(0, 44, width, 45, 0x553D9DCE);
+            g.drawCenteredString(font, "PUPS VISUAL  •  NEO BLUE", width / 2, 10, 0xFFFFFFFF);
+            g.drawCenteredString(font, (waitingBindIndex >= 0 || waitingItemBindName != null) ? "НАЖМИ КЛАВИШУ ИЛИ КНОПКУ МЫШИ  ·  КОЛЁСИКО = WHEEL  ·  ESC — ОТМЕНА" : "TRANSLUCENT BLUE INTERFACE  ·  SETTINGS  ·  KEYBOARD + MOUSE BINDS", width / 2, 27, 0xFFB8C5D8);
             super.render(g, mx, my, delta);
         }
 
