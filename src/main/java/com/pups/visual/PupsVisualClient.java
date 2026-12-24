@@ -431,7 +431,7 @@ public class PupsVisualClient implements ClientModInitializer {
         int cx = w / 2;
         int cy = h / 2;
         int col = crossColor();
-        if (chStyle == 0) {
+        if (chStyle == 0) {g.fill(cx - chGap - chSize, cy, cx - chGap, cy + 1, col);
         g.fill(cx - chGap - chSize, cy, cx - chGap, cy + 1, col);
         g.fill(cx + chGap, cy, cx + chGap + chSize, cy + 1, col);
         g.fill(cx, cy - chGap - chSize, cx + 1, cy - chGap, col);
