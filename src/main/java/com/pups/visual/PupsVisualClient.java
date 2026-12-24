@@ -14,7 +14,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ExperienceOrb;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -30,43 +29,28 @@ public class PupsVisualClient implements ClientModInitializer {
         "HUD","Watermark","ArrayList","Fullbright","FastEXP",
         "ESP","Tracers","Radar","TargetHUD","ArmorHUD",
         "Crosshair","SwingAnim","StatusHUD","Nether","WorldInfo",
-        "AutoSprint","Zoom","Kill Aura","Target ESP"
+        "AutoSprint","Zoom","Attack Aura"
     };
 
     public static final boolean[] ON = {
         true,true,true,false,false,
         false,false,false,false,false,
         true,true,false,true,false,
-        false,false,false,false
+        false,false,false
     };
 
     public static double gammaValue = 100.0;
     public static double espRange = 60.0;
     public static double fastExpRadius = 8.0;
     public static int zoomFov = 35;
+    public static double auraRange = 4.5;
 
-    public static double kaRange = 3.0;
-    public static int kaTarget = 0;
-    public static double kaFov = 360.0;
-    public static int kaCps = 12;
-    public static boolean kaSwing = true;
-    public static boolean kaSmooth = false;
-
+    private static Player target = null;
     private static long lastHit = 0L;
-    private static LivingEntity target = null;
     private static KeyMapping guiKey;
     private static KeyMapping menuKey;
+    private static KeyMapping auraKey;
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
-
-    public static boolean both(boolean a, boolean b) {
-        if (!a) return false;
-        return b;
-    }
-
-    public static boolean either(boolean a, boolean b) {
-        if (a) return true;
-        return b;
-    }
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
         return KeyBindingHelper.registerKeyBinding(new KeyMapping(
@@ -89,6 +73,9 @@ public class PupsVisualClient implements ClientModInitializer {
         );
         guiKey = reg("clickgui", cat);
         menuKey = reg("minimenu", cat);
+        auraKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+            "key.attackaura.toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, cat
+        ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (guiKey.consumeClick()) {
@@ -97,12 +84,15 @@ public class PupsVisualClient implements ClientModInitializer {
             while (menuKey.consumeClick()) {
                 if (client.screen == null) client.setScreen(new Menu());
             }
+            while (auraKey.consumeClick()) {
+                ON[17] = !ON[17];
+            }
             if (client.player == null) return;
             if (client.level == null) return;
 
             if (ON[3]) {
                 if (client.options != null) client.options.gamma().set(gammaValue);
-                 }
+            }
             if (ON[16]) {
                 if (client.options != null) client.options.fov().set(Integer.valueOf(zoomFov));
             }
@@ -116,9 +106,15 @@ public class PupsVisualClient implements ClientModInitializer {
                     }
                 }
             }
-            if (ON[4]) pullOrbs(client.level, client.player, fastExpRadius);
-            if (ON[17]) doKA(client);
-            else target = null;
+            if (ON[4]) {
+                pullOrbs(client.level, client.player, fastExpRadius);
+            }
+            if (ON[17]) {
+                target = findTarget(client);
+                if (target != null) attackTarget(client, target);
+            } else {
+                target = null;
+            }
         });
 
         HudRenderCallback.EVENT.register((g, tick) -> {
@@ -129,13 +125,12 @@ public class PupsVisualClient implements ClientModInitializer {
             int h = mc.getWindow().getGuiScaledHeight();
 
             if (ON[1]) {
-                String wm = "Pups Visual v2.4";
+                String wm = "Pups Visual v2.5";
                 int tw = mc.font.width(wm);
                 g.fill(4, 4, 18 + tw, 20, 0xCC15151A);
                 g.fill(4, 4, 6, 20, 0xFF5AA0FF);
                 g.drawString(mc.font, wm, 10, 8, 0xFFFFFFFF, true);
             }
-
             if (ON[2]) {
                 int ay = 4;
                 for (int i = 0; i < NAMES.length; i++) {
@@ -257,7 +252,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[8]) {
                 Player near = null;
                 double best = 20.0;
-                for (Player p : mc.level.players()) {
+           for (Player p : mc.level.players()) {
                     if (p != mc.player) {
                         double d = mc.player.distanceTo(p);
                         if (d < best) { best = d; near = p; }
@@ -275,125 +270,38 @@ public class PupsVisualClient implements ClientModInitializer {
                 }
             }
 
-            if (ON[18]) {
-                if (target != null) {
-                    if (target.isAlive()) {
-                        double dist = mc.player.distanceTo(target);
-                        int[] hd = proj(mc, target.getX(), target.getY() + target.getBbHeight() + 0.15, target.getZ(), w, h);
-                        int[] ft = proj(mc, target.getX(), target.getY(), target.getZ(), w, h);
-                        if (hd != null) {
-                            if (ft != null) {
-                                int bh = Math.max(14, Math.abs(ft[1] - hd[1]));
-                                int bw = Math.max(12, bh / 2);
-                                int x1 = hd[0] - bw / 2; int x2 = hd[0] + bw / 2;
-                                int y1 = hd[1]; int y2 = ft[1];
-                                int col = 0xFFFF55FF;
-                                g.fill(x1, y1, x1 + 6, y1 + 2, col);
-                                g.fill(x1, y1, x1 + 2, y1 + 6, col);
-                                g.fill(x2 - 6, y1, x2, y1 + 2, col);
-                                g.fill(x2 - 2, y1, x2, y1 + 6, col);
-                                g.fill(x1, y2 - 2, x1 + 6, y2, col);
-                                g.fill(x1, y2 - 6, x1 + 2, y2, col);
-                                g.fill(x2 - 6, y2 - 2, x2, y2, col);
-                                g.fill(x2 - 2, y2 - 6, x2, y2, col);
-                                String info = target.getName().getString() + " " + String.format(Locale.ROOT, "%.1fm", dist);
-                                g.drawString(mc.font, info, hd[0] - mc.font.width(info) / 2, hd[1] - 12, 0xFFFFFFFF, true);
-                                float hp = target.getHealth();
-                                float maxHp = target.getMaxHealth();
-                                g.drawString(mc.font, String.format(Locale.ROOT, "HP: %.1f/%.1f", hp, maxHp), hd[0] - 28, y2 + 4, 0xFFFF55FF, true);
-                                float ratio = hp / Math.max(1.0f, maxHp);
-                                g.fill(x1, y2 + 16, x2, y2 + 20, 0xFF333333);
-                                g.fill(x1, y2 + 16, x1 + (int) (bw * ratio), y2 + 20, 0xFF55FF55);
-                            }
-                        }
-                    }
-                }
+            if (ON[17]) {
+                g.drawString(mc.font, "Attack Aura: ON (R)", 6, h - 34, 0xFF55FF55, true);
             }
         });
     }
 
-    private static void doKA(Minecraft mc) {
-        if (mc.player == null) return;
-        if (mc.level == null) return;
-        if (mc.gameMode == null) return;
-
-        LivingEntity best = null;
-        double bd = kaRange;
-        Vec3 look = mc.player.getViewVector(1.0f).normalize();
-        Vec3 eye = mc.player.getEyePosition();
-        double half = kaFov / 2.0;
-
-        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(kaRange))) {
-            if (e == mc.player) continue;
-            if (!e.isAlive()) continue;
-            if (e.isSpectator()) continue;
-            if (kaTarget == 1) {
-                if (!(e instanceof Player)) continue;
+    private static Player findTarget(Minecraft client) {
+        if (client.player == null) return null;
+        if (client.level == null) return null;
+        Player closest = null;
+        double closestDist = auraRange;
+        for (Player p : client.level.players()) {
+            if (p == client.player) continue;
+            if (p.isSpectator()) continue;
+            if (!p.isAlive()) continue;
+            double d = client.player.distanceTo(p);
+            if (d < closestDist) {
+                closestDist = d;
+                closest = p;
             }
-            if (kaTarget == 2) {
-                if (e instanceof Player) continue;
-            }
-            double d = mc.player.distanceTo(e);
-            if (d > bd) continue;
-            Vec3 to = e.getEyePosition().subtract(eye).normalize();
-            double dot = look.dot(to);
-            if (dot > 1.0) dot = 1.0;
-            if (dot < -1.0) dot = -1.0;
-            double ang = Math.toDegrees(Math.acos(dot));
-            if (ang > half) continue;
-            bd = d;
-            best = e;
         }
-
-        target = best;
-        if (best == null) return;
-
-        double dx = best.getX() - mc.player.getX();
-        double dy = best.getEyeY() - mc.player.getEyeY();
-        double dz = best.getZ() - mc.player.getZ();
-        double dxz = Math.sqrt(dx * dx + dz * dz);
-        float ty = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float tp = (float) (-Math.toDegrees(Math.atan2(dy, dxz)));
-
-        boolean aimed = false;
-        if (kaSmooth) {
-            float yd = wrap(ty - mc.player.getYRot());
-            float pd = tp - mc.player.getXRot();
-            float st = 25.0f;
-            float sy = yd;
-            if (sy > st) sy = st;
-            if (sy < -st) sy = -st;
-            float sp = pd;
-            if (sp > st) sp = st;
-            if (sp < -st) sp = -st;
-            mc.player.setYRot(mc.player.getYRot() + sy);
-            mc.player.setXRot(mc.player.getXRot() + sp);
-            if (Math.abs(yd) < 15.0f) {
-                if (Math.abs(pd) < 15.0f) aimed = true;
-            }
-        } else {
-            mc.player.setYRot(ty);
-            mc.player.setXRot(tp);
-            aimed = true;
-        }
-        if (!aimed) return;
-
-        long now = System.currentTimeMillis();
-        int delay = 1000 / Math.max(1, kaCps);
-        if (now - lastHit >= delay) {
-            mc.gameMode.attack(mc.player, best);
-            if (kaSwing) {
-                mc.player.swing(InteractionHand.MAIN_HAND);
-            }
-            lastHit = now;
-        }
+        return closest;
     }
 
-    private static float wrap(float deg) {
-        deg = deg % 360.0f;
-        if (deg >= 180.0f) deg -= 360.0f;
-        if (deg < -180.0f) deg += 360.0f;
-        return deg;
+    private static void attackTarget(Minecraft client, Player t) {
+        if (client.player == null) return;
+        if (client.gameMode == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastHit < 100L) return;
+        client.gameMode.attack(client.player, t);
+        client.player.swing(InteractionHand.MAIN_HAND);
+        lastHit = now;
     }
 
     private static void pullOrbs(Level level, Player player, double radius) {
@@ -432,21 +340,10 @@ public class PupsVisualClient implements ClientModInitializer {
         return new int[]{sx, sy};
     }
 
-    private static String fmt(double v) {
-        return String.format(Locale.ROOT, "%.1f", v);
-    }
-
-    private static String tgtName() {
-        if (kaTarget == 0) return "All";
-        if (kaTarget == 1) return "Players";
-        return "Mobs";
-    }
-
     public static class Menu extends Screen {
         public Menu() {
             super(Component.literal("Pups Visual"));
         }
-
         @Override
         protected void init() {
             int cw = 145;
@@ -454,3 +351,43 @@ public class PupsVisualClient implements ClientModInitializer {
             int gap = 3;
             int rh = bh + gap;
             int pw = 457;
+            int px = (this.width - pw) / 2;
+            int py = Math.max(10, (this.height - 220) / 2 - 10);
+            int sx = px + 8;
+            int sy = py + 28;
+
+            for (int i = 0; i < NAMES.length; i++) {
+                final int idx = i;
+                String lbl = (ON[idx] ? "[ON] " : "[OFF] ") + NAMES[idx];
+                Button b = Button.builder(Component.literal(lbl), btn -> {
+                    flip(idx);
+                    btn.setMessage(Component.literal((ON[idx] ? "[ON] " : "[OFF] ") + NAMES[idx]));
+                }).bounds(sx + (idx % 3) * (cw + gap), sy + (idx / 3) * rh, cw, bh).build();
+                this.addRenderableWidget(b);
+            }
+
+            Button close = Button.builder(Component.literal("Close [ESC]"), btn -> this.onClose())
+                .bounds(sx + cw + gap, sy + 6 * rh + 6, cw, bh).build();
+            this.addRenderableWidget(close);
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mx, int my, float delta) {
+            g.fill(0, 0, this.width, this.height, 0x99000000);
+            int pw = 457;
+            int ph = 210;
+            int px = (this.width - pw) / 2;
+            int py = Math.max(10, (this.height - ph) / 2 - 10);
+            g.fill(px - 6, py - 6, px + pw + 6, py + ph + 6, 0xEE15151A);
+            g.fill(px - 6, py - 6, px + pw + 6, py + 20, 0xFF23232A);
+            g.fill(px - 6, py - 6, px + 4, py + 20, 0xFF5AA0FF);
+            g.drawString(this.font, "Pups Visual - Menu", px + 6, py, 0xFFFFFFFF, true);
+            super.render(g, mx, my, delta);
+        }
+
+        @Override
+        public boolean isPauseScreen() {
+            return false;
+        }
+    }
+}
