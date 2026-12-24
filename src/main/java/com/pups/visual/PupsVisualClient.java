@@ -118,7 +118,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (client.player == null) return;
             if (client.level == null) return;
 
-            long handle = client.getWindow().getWindow();
+            var window = client.getWindow();
 
             for (Map.Entry<String, Integer> e : binds.entrySet()) {
                 boolean pressed = isBindPressed(handle, e.getValue());
