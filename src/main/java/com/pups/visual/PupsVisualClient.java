@@ -600,3 +600,198 @@ private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
         g.drawString(mc.font, info, hd[0] - mc.font.width(info) / 2, hd[1] - 11, 0xFFFFFFFF, true);
     }
 }
+        public static class Menu extends Screen {
+        private int scrollOffset = 0;
+        private int maxScroll = 0;
+
+        public Menu() {
+            super(Component.literal("Pups Visual"));
+        }
+
+        @Override
+        protected void init() {
+            int cw = 300;
+            int bh = 20;
+            int gap = 3;
+            int rh = bh + gap;
+            int total = 37 * rh + 20;
+            maxScroll = Math.max(0, total - 300);
+            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+            if (scrollOffset < 0) scrollOffset = 0;
+            int x = (this.width - cw) / 2;
+            int startY = 40 - scrollOffset;
+            int idx = 0;
+
+            for (int i = 0; i < NAMES.length; i++) {
+                final int fi = i;
+                int y = startY + idx * rh;
+                if (y >= 36 && y <= 340) {
+                    String lbl = (ON[fi] ? "[ON] " : "[OFF] ") + NAMES[fi];
+                    Button b = Button.builder(Component.literal(lbl), btn -> {
+                        flip(fi);
+                        btn.setMessage(Component.literal((ON[fi] ? "[ON] " : "[OFF] ") + NAMES[fi]));
+                    }).bounds(x, y, cw, bh).build();
+                    this.addRenderableWidget(b);
+                }
+                idx++;
+            }
+
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Range: " + fmt(kaRange), () -> {
+                if (kaRange >= 8.0) kaRange = 3.0;
+                else if (kaRange >= 6.0) kaRange = 8.0;
+                else if (kaRange >= 4.5) kaRange = 6.0;
+                else kaRange = 4.5;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Target: " + tgtName(), () -> {
+                kaTarget = (kaTarget + 1) % 3;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA FOV: " + (int) kaFov, () -> {
+                if (kaFov >= 360.0) kaFov = 180.0;
+                else if (kaFov >= 180.0) kaFov = 90.0;
+                else if (kaFov >= 90.0) kaFov = 60.0;
+                else kaFov = 360.0;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Mode: " + kaMode, () -> {
+                if (kaMode.equals("1.9")) kaMode = "1.8";
+                else kaMode = "1.9";
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Charge: " + fmt(kaCharge), () -> {
+                if (kaCharge >= 0.95) kaCharge = 0.7;
+                else if (kaCharge >= 0.85) kaCharge = 1.0;
+                else if (kaCharge >= 0.75) kaCharge = 0.9;
+                else kaCharge = 0.8;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA CPS: " + kaCps, () -> {
+                if (kaCps >= 20) kaCps = 8;
+                else if (kaCps >= 16) kaCps = 20;
+                else if (kaCps >= 12) kaCps = 16;
+                else kaCps = 12;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Swing: " + (kaSwing ? "ON" : "OFF"), () -> {
+                kaSwing = !kaSwing;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "KA Rot: " + (kaSmooth ? "Smooth" : "Instant"), () -> {
+                kaSmooth = !kaSmooth;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Size: " + chSize, () -> {
+                if (chSize >= 8) chSize = 2;
+                else if (chSize >= 6) chSize = 8;
+                else if (chSize >= 4) chSize = 6;
+                else chSize = 4;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Gap: " + chGap, () -> {
+                if (chGap >= 6) chGap = 2;
+                else chGap += 2;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Color: " + colName(), () -> {
+                chColor = (chColor + 1) % 5;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "CH Style: " + styleName(), () -> {
+            chStyle = (chStyle + 1) % 3;
+            });
+            idx = addToggle(x, startY, idx, rh, cw, bh, "FastEXP Radius: " + fmt(fastExpRadius), () -> {
+                if (fastExpRadius >= 24.0) fastExpRadius = 8.0;
+                else if (fastExpRadius >= 16.0) fastExpRadius = 24.0;
+                else fastExpRadius = 16.0;
+            });
+
+            idx = addAction(x, startY, idx, rh, cw, bh, "Use Snowball", "snowball");
+            idx = addAction(x, startY, idx, rh, cw, bh, "Use Wind Charge", "wind_charge");
+            idx = addAction(x, startY, idx, rh, cw, bh, "Use Glow Dust", "glowstone");
+            idx = addAction(x, startY, idx, rh, cw, bh, "Use Potion", "potion");
+            idx = addAction(x, startY, idx, rh, cw, bh, "Use Powder Snow", "powder_snow");
+
+            int closeY = startY + idx * rh;
+            if (closeY >= 36 && closeY <= 340) {
+                Button close = Button.builder(Component.literal("Close [ESC]"), btn -> this.onClose())
+                    .bounds(x, closeY, cw, bh).build();
+                this.addRenderableWidget(close);
+            }
+        }
+
+        private int addToggle(int x, int startY, int idx, int rh, int cw, int bh, String label, Runnable action) {
+            int y = startY + idx * rh;
+            if (y >= 36 && y <= 340) {
+                Button b = Button.builder(Component.literal(label), btn -> {
+                    action.run();
+                    btn.setMessage(Component.literal(labelFor(label)));
+                }).bounds(x, y, cw, bh).build();
+                this.addRenderableWidget(b);
+            }
+            return idx + 1;
+        }
+
+        private int addAction(int x, int startY, int idx, int rh, int cw, int bh, String label, String itemName) {
+            int y = startY + idx * rh;
+            if (y >= 36 && y <= 340) {
+                Button b = Button.builder(Component.literal(label), btn -> useItemByName(itemName))
+                    .bounds(x, y, cw, bh).build();
+                this.addRenderableWidget(b);
+            }
+            return idx + 1;
+        }
+
+        private String labelFor(String oldLabel) {
+            if (oldLabel.startsWith("KA Range")) return "KA Range: " + fmt(kaRange);
+            if (oldLabel.startsWith("KA Target")) return "KA Target: " + tgtName();
+            if (oldLabel.startsWith("KA FOV")) return "KA FOV: " + (int) kaFov;
+            if (oldLabel.startsWith("KA Mode")) return "KA Mode: " + kaMode;
+            if (oldLabel.startsWith("KA Charge")) return "KA Charge: " + fmt(kaCharge);
+            if (oldLabel.startsWith("KA CPS")) return "KA CPS: " + kaCps;
+            if (oldLabel.startsWith("KA Swing")) return "KA Swing: " + (kaSwing ? "ON" : "OFF");
+            if (oldLabel.startsWith("KA Rot")) return "KA Rot: " + (kaSmooth ? "Smooth" : "Instant");
+            if (oldLabel.startsWith("CH Size")) return "CH Size: " + chSize;
+            if (oldLabel.startsWith("CH Gap")) return "CH Gap: " + chGap;
+            if (oldLabel.startsWith("CH Color")) return "CH Color: " + colName();
+            if (oldLabel.startsWith("CH Style")) return "CH Style: " + styleName();
+            if (oldLabel.startsWith("FastEXP")) return "FastEXP Radius: " + fmt(fastExpRadius);
+            return oldLabel;
+        }
+
+        @Override
+        public boolean mouseScrolled(double mx, double my, double hx, double vy) {
+            scrollOffset -= (int) (vy * 25);
+            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+            if (scrollOffset < 0) scrollOffset = 0;
+            this.rebuildWidgets();
+            return true;
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mx, int my, float delta) {
+            g.fill(0, 0, this.width, this.height, 0x99000000);
+            g.fill(0, 0, this.width, 34, 0xCC15151A);
+            g.fill(0, 34, this.width, 36, 0xFF5AA0FF);
+            g.drawString(this.font, "Pups Visual - Menu (scroll)", 10, 12, 0xFFFFFFFF, true);
+            super.render(g, mx, my, delta);
+        }
+        @Override
+        public boolean isPauseScreen() {
+            return false;
+        }
+
+        private static String fmt(double v) {
+            return String.format(Locale.ROOT, "%.1f", v);
+        }
+
+        private static String tgtName() {
+            if (kaTarget == 0) return "All";
+            if (kaTarget == 1) return "Players";
+            return "Mobs";
+        }
+
+        private static String colName() {
+            if (chColor == 1) return "Green";
+            if (chColor == 2) return "Red";
+            if (chColor == 3) return "White";
+            if (chColor == 4) return "Yellow";
+            return "Cyan";
+        }
+
+        private static String styleName() {
+            if (chStyle == 1) return "Dot";
+            if (chStyle == 2) return "Circle";
+            return "Cross";
+        }
+    }
+}
