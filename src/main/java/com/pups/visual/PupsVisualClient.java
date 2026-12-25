@@ -178,7 +178,11 @@ public class PupsVisualClient implements ClientModInitializer {
                 }
             }
             if (ON[11]) {
-                target = kaRotation >= 3 && client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity living && isManualAuraTarget(client, living) ? living : (kaRotation >= 3 ? null : findTarget(client));
+                if (kaRotation == 3) {
+                    target = client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity living && isManualAuraTarget(client, living) ? living : null;
+                } else {
+                    target = findTarget(client);
+                }
                 if (target != null) attackTarget(client, target);
             } else target = null;
 
@@ -427,7 +431,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (dot > 1.0) dot = 1.0;
             if (dot < -1.0) dot = -1.0;
             double angle = Math.toDegrees(Math.acos(dot));
-            if (angle > halfFov) continue;
+            if (kaRotation != 4 && angle > halfFov) continue;
             if (kaNoWalls && !mc.player.hasLineOfSight(e)) continue;
             bestDist = d;
             best = e;
@@ -451,9 +455,9 @@ public class PupsVisualClient implements ClientModInitializer {
         if (eye.distanceTo(aim) > Math.min(3.0, kaRange)) return;
         if (kaNoWalls && !mc.player.hasLineOfSight(t)) return;
         // Manual mode never moves the camera: attack only the entity actually under the crosshair.
-        if (kaRotation >= 3) {
+        if (kaRotation == 3) {
             if (!(mc.hitResult instanceof EntityHitResult hit) || hit.getEntity() != t) return;
-        } else {
+        } else if (kaRotation != 4) {
             double dx = aim.x - eye.x, dy = aim.y - eye.y, dz = aim.z - eye.z;
             float ty = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
             float tp = (float)-Math.toDegrees(Math.atan2(dy, Math.sqrt(dx*dx+dz*dz)));
