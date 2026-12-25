@@ -492,10 +492,9 @@ public class PupsVisualClient implements ClientModInitializer {
         if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
     }
 
-    // Обычные условия ванильного критического удара.
+    // Условия крита без блокировки атаки из-за спринта.
     private static boolean canAuraCrit(Player p) {
         return !p.onGround() && p.fallDistance > 0.0f
-            && !p.isSprinting()
             && !p.onClimbable() && !p.isInWater() && !p.isInLava()
             && !p.isPassenger()
             && !p.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
