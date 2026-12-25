@@ -56,7 +56,8 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean kaSwing = true;
     public static boolean kaNoEat = true;
     public static boolean kaNoWalls = true;
-    public static int kaRotation = 3; // 0 мгновенная, 1 быстрая, 2 плавная, 3 ручная
+    public static int kaRotation = 4; // 0 мгновенная, 1 быстрая, 2 плавная, 3 ручная, 4 свободная
+    public static boolean kaCritOnly = true;
     public static boolean autoMace = false;
     public static boolean maxMaceDamage = false;
     private static int previousMaceSlot = -1;
@@ -177,7 +178,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 }
             }
             if (ON[11]) {
-                target = kaRotation == 3 && client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity living && isManualAuraTarget(client, living) ? living : (kaRotation == 3 ? null : findTarget(client));
+                target = kaRotation >= 3 && client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity living && isManualAuraTarget(client, living) ? living : (kaRotation >= 3 ? null : findTarget(client));
                 if (target != null) attackTarget(client, target);
             } else target = null;
 
@@ -450,7 +451,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (eye.distanceTo(aim) > Math.min(3.0, kaRange)) return;
         if (kaNoWalls && !mc.player.hasLineOfSight(t)) return;
         // Manual mode never moves the camera: attack only the entity actually under the crosshair.
-        if (kaRotation == 3) {
+        if (kaRotation >= 3) {
             if (!(mc.hitResult instanceof EntityHitResult hit) || hit.getEntity() != t) return;
         } else {
             double dx = aim.x - eye.x, dy = aim.y - eye.y, dz = aim.z - eye.z;
@@ -468,11 +469,20 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             if (Math.abs(wrap(ty - mc.player.getYRot())) > 12f || Math.abs(tp - mc.player.getXRot()) > 12f) return;
         }
-        if (mc.player.getAttackStrengthScale(0.5f) < kaCharge) return;
+        if (mc.player.getAttackStrengthScale(0.5f) < (kaCritOnly ? 1.0f : kaCharge)) return;
+        if (kaCritOnly && !canAuraCrit(mc.player)) return;
         if (autoMace && maxMaceDamage && mc.player.fallDistance < 8.0f) return;
         if (autoMace && findMaceSlot(mc.player) < 0) return;
         mc.gameMode.attack(mc.player, t);
         if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
+    }
+
+    // Обычные условия ванильного критического удара.
+    private static boolean canAuraCrit(Player p) {
+        return !p.onGround() && p.fallDistance > 0.0f
+            && !p.onClimbable() && !p.isInWater() && !p.isInLava()
+            && !p.isPassenger() && !p.isSprinting()
+            && !p.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
     }
 
     private static void runTriggerBot(Minecraft mc) {
@@ -1007,7 +1017,7 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override protected void init() {
             int x=width/2-145, y=48;
             addRenderableWidget(Button.builder(Component.literal("Профиль HolyTime (без обхода античита)"), b -> {
-                kaRange=3.0; kaFov=360.0; kaCharge=0.9; kaTarget=1; kaSwing=true; kaRotation=3; kaNoEat=true; kaNoWalls=true;
+                kaRange=3.0; kaFov=360.0; kaCharge=0.9; kaTarget=1; kaSwing=true; kaRotation=4; kaCritOnly=true; kaNoEat=true; kaNoWalls=true;
                 b.setMessage(Component.literal("Профиль HolyTime применён"));
             }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("Дальность: " + fmt(kaRange)), b -> {
@@ -1024,8 +1034,9 @@ public class PupsVisualClient implements ClientModInitializer {
                 kaSwing=!kaSwing; b.setMessage(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
             }).bounds(x,y,290,20).build()); y+=27;
             addRenderableWidget(Button.builder(Component.literal("Ротация: " + rotationName()), b -> {
-                kaRotation=(kaRotation+1)%4; b.setMessage(Component.literal("Ротация: " + rotationName()));
+                kaRotation=(kaRotation+1)%5; b.setMessage(Component.literal("Ротация: " + rotationName()));
             }).bounds(x,y,290,20).build()); y+=25;
+            addRenderableWidget(Button.builder(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> { kaCritOnly=!kaCritOnly; b.setMessage(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ"))); }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")), b -> {
                 kaNoEat=!kaNoEat; b.setMessage(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")));
             }).bounds(x,y,290,20).build()); y+=25;
@@ -1040,7 +1051,7 @@ public class PupsVisualClient implements ClientModInitializer {
             }).bounds(x,y,290,20).build()); y+=27;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());
         }
-        private String rotationName() { return switch (kaRotation) { case 0 -> "Мгновенная"; case 1 -> "Быстрая"; case 2 -> "Плавная"; default -> "Ручная (без автонаведения)"; }; }
+        private String rotationName() { return switch (kaRotation) { case 0 -> "Мгновенная"; case 1 -> "Быстрая"; case 2 -> "Плавная"; case 3 -> "Ручная"; default -> "Свободная (без автонаведения)"; }; }
         private void addRenderableableFov(int x,int y) {
             addRenderableWidget(Button.builder(Component.literal("Угол обзора: " + (int)kaFov), b -> {
                 kaFov = kaFov >= 360 ? 60 : kaFov + 60; b.setMessage(Component.literal("Угол обзора: " + (int)kaFov));
