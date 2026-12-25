@@ -448,34 +448,52 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.player != null) mc.player.displayClientMessage(Component.literal("Предмет не найден: " + name), false);
     }
 
+    /**
+     * Адаптированная логика выбора цели по мотивам Nebula AttackAura.
+     * Не является оригинальным исходником Nebula: использует API текущего PupsVisualClient.
+     */
     private static LivingEntity findTarget(Minecraft mc) {
-        if (mc.player == null) return null;
-        if (mc.level == null) return null;
+        if (mc.player == null || mc.level == null || mc.screen != null) return null;
+        if (kaNoEat && mc.player.isUsingItem()
+                && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return null;
+
         LivingEntity best = null;
-        double bestDist = Math.min(3.0, kaRange);
-        if (mc.screen != null || (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT)) return null;
-        Vec3 look = mc.player.getViewVector(1.0f).normalize();
+        double bestDistance = Math.max(0.1, kaRange);
+        double bestAngle = Double.MAX_VALUE;
         Vec3 eye = mc.player.getEyePosition();
-        double halfFov = kaFov / 2.0;
-        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(kaRange))) {
-            if (e == mc.player || isFriend(e)) continue;
-            if (e.isSpectator()) continue;
-            if (!e.isAlive()) continue;
-            if (kaTarget == 1) { if (!(e instanceof Player)) continue; }
-            if (kaTarget == 2) { if (e instanceof Player) continue; }
-            double d = mc.player.distanceTo(e);
-            if (auraReachDistance(mc.player, e) > 3.0 || d > bestDist) continue;
-            Vec3 to = e.getEyePosition().subtract(eye).normalize();
-            double dot = look.dot(to);
-            if (dot > 1.0) dot = 1.0;
-            if (dot < -1.0) dot = -1.0;
+        Vec3 look = mc.player.getViewVector(1.0f).normalize();
+        double halfFov = Math.max(1.0, Math.min(360.0, kaFov)) * 0.5;
+
+        for (LivingEntity entity : mc.level.getEntitiesOfClass(
+                LivingEntity.class, mc.player.getBoundingBox().inflate(kaRange))) {
+            if (!isValidAuraTarget(mc, entity)) continue;
+
+            double distance = auraReachDistance(mc.player, entity);
+            if (distance > kaRange) continue;
+            if (kaNoWalls && !mc.player.hasLineOfSight(entity)) continue;
+
+            Vec3 toTarget = entity.getBoundingBox().getCenter().subtract(eye);
+            if (toTarget.lengthSqr() < 1.0E-6) continue;
+            double dot = Math.max(-1.0, Math.min(1.0, look.dot(toTarget.normalize())));
             double angle = Math.toDegrees(Math.acos(dot));
             if (kaRotation != 4 && angle > halfFov) continue;
-            if (kaNoWalls && !mc.player.hasLineOfSight(e)) continue;
-            bestDist = d;
-            best = e;
+
+            // Приоритет: ближайшая цель; при одинаковой дистанции — та, что ближе к центру взгляда.
+            if (distance < bestDistance || (Math.abs(distance - bestDistance) < 0.05 && angle < bestAngle)) {
+                best = entity;
+                bestDistance = distance;
+                bestAngle = angle;
+            }
         }
         return best;
+    }
+
+    private static boolean isValidAuraTarget(Minecraft mc, LivingEntity entity) {
+        if (mc.player == null || entity == null || entity == mc.player) return false;
+        if (!entity.isAlive() || entity.isSpectator() || isFriend(entity)) return false;
+        if (kaTarget == 1 && !(entity instanceof Player)) return false;
+        if (kaTarget == 2 && entity instanceof Player) return false;
+        return true;
     }
 
     private static double auraReachDistance(Player player, LivingEntity entity) {
@@ -487,60 +505,63 @@ public class PupsVisualClient implements ClientModInitializer {
         return eye.distanceTo(new Vec3(x, y, z));
     }
 
-    private static boolean isManualAuraTarget(Minecraft mc, LivingEntity e) {
-        if (e == mc.player || isFriend(e) || !e.isAlive() || e.isSpectator() || mc.screen != null) return false;
-        if (kaTarget == 1 && !(e instanceof Player)) return false;
-        if (kaTarget == 2 && e instanceof Player) return false;
-        if (auraReachDistance(mc.player, e) > Math.min(3.0, kaRange)) return false;
-        return !kaNoWalls || mc.player.hasLineOfSight(e);
+    private static boolean isManualAuraTarget(Minecraft mc, LivingEntity entity) {
+        if (!isValidAuraTarget(mc, entity) || mc.screen != null) return false;
+        if (auraReachDistance(mc.player, entity) > kaRange) return false;
+        return !kaNoWalls || mc.player.hasLineOfSight(entity);
     }
 
-    private static void attackTarget(Minecraft mc, LivingEntity t) {
-        if (mc.player == null || mc.gameMode == null || mc.screen != null || !t.isAlive()) return;
+    private static void attackTarget(Minecraft mc, LivingEntity entity) {
+        if (mc.player == null || mc.gameMode == null || mc.screen != null) return;
+        if (!isManualAuraTarget(mc, entity)) return;
         if (lastAuraAttackTick == mc.player.tickCount) return;
-        if (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return;
-        Vec3 aim = t.getBoundingBox().getCenter();
+        if (kaNoEat && mc.player.isUsingItem()
+                && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return;
+
+        Vec3 aim = entity.getBoundingBox().getCenter();
         Vec3 eye = mc.player.getEyePosition();
-        if (auraReachDistance(mc.player, t) > Math.min(3.0, kaRange)) return;
-        if (kaNoWalls && !mc.player.hasLineOfSight(t)) return;
-        // Manual mode never moves the camera: attack only the entity actually under the crosshair.
+        double dx = aim.x - eye.x;
+        double dy = aim.y - eye.y;
+        double dz = aim.z - eye.z;
+        float targetYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        float targetPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+
+        // 0 — мгновенно, 1 — быстро, 2 — плавно, 3 — только текущая цель под прицелом,
+        // 4 — без автоматического изменения камеры.
         if (kaRotation == 3) {
-            if (!(mc.hitResult instanceof EntityHitResult hit) || hit.getEntity() != t) return;
+            if (!(mc.hitResult instanceof EntityHitResult hit) || hit.getEntity() != entity) return;
         } else if (kaRotation != 4) {
-            double dx = aim.x - eye.x, dy = aim.y - eye.y, dz = aim.z - eye.z;
-            float ty = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-            float tp = (float)-Math.toDegrees(Math.atan2(dy, Math.sqrt(dx*dx+dz*dz)));
-            float yd = wrap(ty - mc.player.getYRot());
-            float pd = tp - mc.player.getXRot();
+            float yawDelta = wrap(targetYaw - mc.player.getYRot());
+            float pitchDelta = targetPitch - mc.player.getXRot();
             if (kaRotation == 0) {
-                mc.player.setYRot(ty);
-                mc.player.setXRot(tp);
+                mc.player.setYRot(targetYaw);
+                mc.player.setXRot(targetPitch);
             } else {
-                float limit = kaRotation == 1 ? 70f : 35f;
-                mc.player.setYRot(mc.player.getYRot() + clamp(yd, -limit, limit));
-                mc.player.setXRot(clamp(mc.player.getXRot() + clamp(pd, -limit, limit), -90f, 90f));
+                float maxStep = kaRotation == 1 ? 45.0f : 18.0f;
+                mc.player.setYRot(mc.player.getYRot() + clamp(yawDelta, -maxStep, maxStep));
+                mc.player.setXRot(clamp(mc.player.getXRot() + clamp(pitchDelta, -maxStep, maxStep), -90.0f, 90.0f));
             }
-            if (Math.abs(wrap(ty - mc.player.getYRot())) > 12f || Math.abs(tp - mc.player.getXRot()) > 12f) return;
+            // Не отправляем атаку, пока камера ещё заметно не доведена до цели.
+            if (Math.abs(wrap(targetYaw - mc.player.getYRot())) > 8.0f
+                    || Math.abs(targetPitch - mc.player.getXRot()) > 8.0f) return;
         }
-        if (mc.player.getAttackStrengthScale(0.5f) < (kaCritOnly ? 1.0f : kaCharge)) return;
-        if (kaCritOnly) {
-            if (!canAuraCrit(mc.player)) return;
-        }
-        if (autoMace && maxMaceDamage && mc.player.fallDistance < 8.0f) return;
-        if (autoMace && findMaceSlot(mc.player) < 0) return;
-        // Recheck target validity immediately before issuing the attack.
-        if (!isManualAuraTarget(mc, t)) return;
+
+        float requiredCharge = kaCritOnly ? 1.0f : (float) clamp(kaCharge, 0.1, 1.0);
+        if (mc.player.getAttackStrengthScale(0.5f) < requiredCharge) return;
+        if (kaCritOnly && !canAuraCrit(mc.player)) return;
+
+        // Повторная проверка непосредственно перед атакой.
+        if (!isManualAuraTarget(mc, entity)) return;
         lastAuraAttackTick = mc.player.tickCount;
-        mc.gameMode.attack(mc.player, t);
+        mc.gameMode.attack(mc.player, entity);
         if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
     }
 
-    // Условия крита без блокировки атаки из-за спринта.
-    private static boolean canAuraCrit(Player p) {
-        return !p.onGround() && p.fallDistance > 0.0f
-            && !p.onClimbable() && !p.isInWater() && !p.isInLava()
-            && !p.isPassenger()
-            && !p.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
+    private static boolean canAuraCrit(Player player) {
+        return !player.onGround() && player.fallDistance > 0.0f
+                && !player.onClimbable() && !player.isInWater() && !player.isInLava()
+                && !player.isPassenger()
+                && !player.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
     }
 
     private static void runTriggerBot(Minecraft mc) {
