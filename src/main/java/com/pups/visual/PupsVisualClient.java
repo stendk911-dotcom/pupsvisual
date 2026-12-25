@@ -485,10 +485,6 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.player.getAttackStrengthScale(0.5f) < (kaCritOnly ? 1.0f : kaCharge)) return;
         if (kaCritOnly) {
             if (!canAuraCrit(mc.player)) return;
-            // Send sprint stop before the attack packet; sprinting prevents vanilla criticals.
-            mc.player.setSprinting(false);
-            mc.player.connection.send(new net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket(
-                mc.player, net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
         }
         if (autoMace && maxMaceDamage && mc.player.fallDistance < 8.0f) return;
         if (autoMace && findMaceSlot(mc.player) < 0) return;
@@ -499,6 +495,7 @@ public class PupsVisualClient implements ClientModInitializer {
     // Обычные условия ванильного критического удара.
     private static boolean canAuraCrit(Player p) {
         return !p.onGround() && p.fallDistance > 0.0f
+            && !p.isSprinting()
             && !p.onClimbable() && !p.isInWater() && !p.isInLava()
             && !p.isPassenger()
             && !p.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
