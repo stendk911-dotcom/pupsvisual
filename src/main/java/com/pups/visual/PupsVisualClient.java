@@ -30,6 +30,11 @@ import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.fabricmc.loader.api.FabricLoader;
 
 public class PupsVisualClient implements ClientModInitializer {
 
@@ -37,13 +42,13 @@ public class PupsVisualClient implements ClientModInitializer {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
         "Анимация удара", "Килл-аура", "Аир-стак", "Помощник сервера",
-        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей"
+        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true, false, false, false, false, false
+        true, false, false, true, false, false, false, false, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -78,7 +83,19 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean espPlayers = true, espMobs = true;
     public static int visualColor = 0xFF55FFFF;
 
+    private static final Set<String> FRIENDS = new TreeSet<>();
+    private static Path friendsFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-friends.txt"); }
+    private static void loadFriends() {
+        try { if (Files.exists(friendsFile())) { FRIENDS.clear(); for (String line : Files.readAllLines(friendsFile())) if (line.matches("[A-Za-z0-9_]{1,16}")) FRIENDS.add(line.toLowerCase(Locale.ROOT)); } } catch (Exception ignored) {}
+    }
+    private static void saveFriends() {
+        try { Files.createDirectories(friendsFile().getParent()); Files.write(friendsFile(), FRIENDS); } catch (Exception e) { msg("Не удалось сохранить друзей"); }
+    }
+    private static boolean isFriend(LivingEntity e) {
+        return e instanceof Player && FRIENDS.contains(e.getGameProfile().name().toLowerCase(Locale.ROOT));
+    }
     private static LivingEntity target = null;
+    private static int lastAuraAttackTick = Integer.MIN_VALUE;
     private static KeyMapping guiKey;
     private static KeyMapping menuKey;
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -99,7 +116,7 @@ public class PupsVisualClient implements ClientModInitializer {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
         "Swing Animation", "KillAura", "Air Stuck", "Server Helper",
-        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter"
+        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP"
     };
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
@@ -123,6 +140,7 @@ public class PupsVisualClient implements ClientModInitializer {
         guiKey = reg("clickgui", cat);
         menuKey = reg("minimenu", cat);
         ClientSendMessageEvents.ALLOW_CHAT.register(this::onChat);
+        loadFriends();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (guiKey.consumeClick()) {
@@ -166,6 +184,15 @@ public class PupsVisualClient implements ClientModInitializer {
             } else {
                 nearbyOrbCount = 0;
                 orbCounterTicks = 0;
+            }
+            // Fast XP: only while holding the use key, with bottles already in hand.
+            if (ON[19] && client.screen == null && client.gameMode != null && client.options.keyUse.isDown()) {
+                for (InteractionHand hand : InteractionHand.values()) {
+                    if (client.player.getItemInHand(hand).is(Items.EXPERIENCE_BOTTLE)) {
+                        client.gameMode.useItem(client.player, hand);
+                        break;
+                    }
+                }
             }
             if (ON[18] && ++entityCounterTicks >= 10) {
                 entityCounterTicks = 0;
@@ -253,6 +280,18 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private boolean onChat(String message) {
+        if (message.equals(".friend") || message.startsWith(".friend ")) {
+            String[] args = message.trim().split("\\s+");
+            if (args.length == 2 && args[1].equalsIgnoreCase("list")) {
+                msg("Друзья: " + (FRIENDS.isEmpty() ? "нет" : String.join(", ", FRIENDS)));
+            } else if (args.length == 3 && args[2].matches("[A-Za-z0-9_]{1,16}")) {
+                String name = args[2].toLowerCase(Locale.ROOT);
+                if (args[1].equalsIgnoreCase("add")) { FRIENDS.add(name); saveFriends(); msg("Друг добавлен: " + args[2]); }
+                else if (args[1].equalsIgnoreCase("remove") || args[1].equalsIgnoreCase("del")) { FRIENDS.remove(name); saveFriends(); msg("Друг удалён: " + args[2]); }
+                else msg("Использование: .friend add/remove <ник>");
+            } else msg("Использование: .friend add/remove <ник> или .friend list");
+            return false;
+        }
         if (message.startsWith(".bind")) {
             processBind(message);
             return false;
@@ -419,7 +458,7 @@ public class PupsVisualClient implements ClientModInitializer {
         Vec3 eye = mc.player.getEyePosition();
         double halfFov = kaFov / 2.0;
         for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(kaRange))) {
-            if (e == mc.player) continue;
+            if (e == mc.player || isFriend(e)) continue;
             if (e.isSpectator()) continue;
             if (!e.isAlive()) continue;
             if (kaTarget == 1) { if (!(e instanceof Player)) continue; }
@@ -449,7 +488,7 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private static boolean isManualAuraTarget(Minecraft mc, LivingEntity e) {
-        if (e == mc.player || !e.isAlive() || e.isSpectator() || mc.screen != null) return false;
+        if (e == mc.player || isFriend(e) || !e.isAlive() || e.isSpectator() || mc.screen != null) return false;
         if (kaTarget == 1 && !(e instanceof Player)) return false;
         if (kaTarget == 2 && e instanceof Player) return false;
         if (auraReachDistance(mc.player, e) > Math.min(3.0, kaRange)) return false;
@@ -458,6 +497,7 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static void attackTarget(Minecraft mc, LivingEntity t) {
         if (mc.player == null || mc.gameMode == null || mc.screen != null || !t.isAlive()) return;
+        if (lastAuraAttackTick == mc.player.tickCount) return;
         if (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return;
         Vec3 aim = t.getBoundingBox().getCenter();
         Vec3 eye = mc.player.getEyePosition();
@@ -488,6 +528,9 @@ public class PupsVisualClient implements ClientModInitializer {
         }
         if (autoMace && maxMaceDamage && mc.player.fallDistance < 8.0f) return;
         if (autoMace && findMaceSlot(mc.player) < 0) return;
+        // Recheck target validity immediately before issuing the attack.
+        if (!isManualAuraTarget(mc, t)) return;
+        lastAuraAttackTick = mc.player.tickCount;
         mc.gameMode.attack(mc.player, t);
         if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
     }
@@ -506,6 +549,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (!(hit.getEntity() instanceof LivingEntity entity)) return;
         if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return;
         if (mc.player.distanceTo(entity) > triggerRange) return;
+        if (isFriend(entity)) return;
         if (triggerPlayersOnly && !(entity instanceof Player)) return;
         if (!mc.player.hasLineOfSight(entity)) return;
         if (mc.player.getAttackStrengthScale(0.5f) < 1.0f) return;
@@ -543,7 +587,7 @@ public class PupsVisualClient implements ClientModInitializer {
         Vec3 eye = mc.player.getEyePosition();
         double halfFov = aimFov / 2.0;
         for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(range))) {
-            if (e == mc.player || !e.isAlive() || e.isSpectator() || !(e instanceof Player)) continue;
+            if (e == mc.player || isFriend(e) || !e.isAlive() || e.isSpectator() || !(e instanceof Player)) continue;
             if (!mc.player.hasLineOfSight(e)) continue;
             double d = mc.player.distanceTo(e);
             if (d >= bestDist) continue;
@@ -813,12 +857,12 @@ public class PupsVisualClient implements ClientModInitializer {
             {11, 14, 15, 16},            // Combat
             {12},                         // Movement
             {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18}, // Visuals
-            {3, 4},                       // Player
+            {3, 4, 19},                   // Player
             {13}                          // Miscellaneous
         };
         private static final String[] GROUP_NAMES = {"COMBAT", "MOVEMENT", "VISUALS", "PLAYER", "MISC"};
-        private static final int ACCENT = 0xFF48C5FF;
-        private static final int PANEL = 0x88305F91;
+        private static final int ACCENT = 0xFFA78BFA;
+        private static final int PANEL = 0xEE171522;
         private static final int ROW = 25;
 
         public Menu() { super(Component.literal("Pups Visual")); }
@@ -830,7 +874,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 6 -> "tracers"; case 7 -> "radar"; case 8 -> "targethud";
                 case 9 -> "crosshair"; case 10 -> "swinganim"; case 11 -> "attackaura";
                 case 12 -> "airstuck"; case 13 -> "serverhelper"; case 14 -> "triggerbot";
-                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; default -> "";
+                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; default -> "";
             };
         }
 
@@ -961,7 +1005,7 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
             renderBackground(g, mx, my, delta);
-            g.fill(0, 0, width, height, 0x44001838);
+            g.fill(0, 0, width, height, 0x88100D18);
             int gap = 8;
             int side = 18;
             int panelW = Math.max(118, Math.min(220, (width - side * 2 - gap * 4) / 5));
@@ -975,17 +1019,17 @@ public class PupsVisualClient implements ClientModInitializer {
                 // Layered translucent blue panels with a subtle shadow and bright edge.
                 g.fill(x + 2, top + 3, x + panelW + 2, bottom + 3, 0x44000008);
                 g.fill(x, top, x + panelW, bottom, PANEL);
-                g.fill(x + 2, top + 27, x + panelW - 1, top + 28, 0x884FC8FF);
-                g.fill(x, top, x + panelW, top + 27, 0xAA174C7A);
+                g.fill(x + 2, top + 27, x + panelW - 1, top + 28, 0x667C3AED);
+                g.fill(x, top, x + panelW, top + 27, 0xFF29213B);
                 g.fill(x, top, x + 2, bottom, ACCENT);
-                g.fill(x + panelW - 1, top + 1, x + panelW, bottom - 1, 0x553DADEB);
+                g.fill(x + panelW - 1, top + 1, x + panelW, bottom - 1, 0x555B21B6);
                 g.drawCenteredString(font, GROUP_NAMES[i], x + panelW / 2, top + 9, 0xFFF2F6FF);
             }
-            g.fill(0, 0, width, 43, 0xAA102F52);
+            g.fill(0, 0, width, 43, 0xEE171522);
             g.fill(0, 42, width, 44, ACCENT);
-            g.fill(0, 44, width, 45, 0x553D9DCE);
-            g.drawCenteredString(font, "PUPS VISUAL  •  NEO BLUE", width / 2, 10, 0xFFFFFFFF);
-            g.drawCenteredString(font, (waitingBindIndex >= 0 || waitingItemBindName != null) ? "НАЖМИ КЛАВИШУ ИЛИ КНОПКУ МЫШИ  ·  КОЛЁСИКО = WHEEL  ·  ESC — ОТМЕНА" : "TRANSLUCENT BLUE INTERFACE  ·  SETTINGS  ·  KEYBOARD + MOUSE BINDS", width / 2, 27, 0xFFB8C5D8);
+            g.fill(0, 44, width, 45, 0x555B21B6);
+            g.drawCenteredString(font, "PUPS VISUAL  /  OBSIDIAN", width / 2, 10, 0xFFFFFFFF);
+            g.drawCenteredString(font, (waitingBindIndex >= 0 || waitingItemBindName != null) ? "НАЖМИ КЛАВИШУ ИЛИ КНОПКУ МЫШИ  ·  КОЛЁСИКО = WHEEL  ·  ESC — ОТМЕНА" : "COMBAT  /  MOVEMENT  /  VISUALS  /  PLAYER  /  MISC", width / 2, 27, 0xFFC4B5FD);
             super.render(g, mx, my, delta);
         }
 
