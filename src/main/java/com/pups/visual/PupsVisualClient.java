@@ -425,7 +425,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (kaTarget == 1) { if (!(e instanceof Player)) continue; }
             if (kaTarget == 2) { if (e instanceof Player) continue; }
             double d = mc.player.distanceTo(e);
-            if (mc.player.getEyePosition().distanceTo(e.getBoundingBox().getCenter()) > 3.0 || d > bestDist) continue;
+            if (auraReachDistance(mc.player, e) > 3.0 || d > bestDist) continue;
             Vec3 to = e.getEyePosition().subtract(eye).normalize();
             double dot = look.dot(to);
             if (dot > 1.0) dot = 1.0;
@@ -439,11 +439,20 @@ public class PupsVisualClient implements ClientModInitializer {
         return best;
     }
 
+    private static double auraReachDistance(Player player, LivingEntity entity) {
+        Vec3 eye = player.getEyePosition();
+        net.minecraft.world.phys.AABB box = entity.getBoundingBox();
+        double x = clamp(eye.x, box.minX, box.maxX);
+        double y = clamp(eye.y, box.minY, box.maxY);
+        double z = clamp(eye.z, box.minZ, box.maxZ);
+        return eye.distanceTo(new Vec3(x, y, z));
+    }
+
     private static boolean isManualAuraTarget(Minecraft mc, LivingEntity e) {
         if (e == mc.player || !e.isAlive() || e.isSpectator() || mc.screen != null) return false;
         if (kaTarget == 1 && !(e instanceof Player)) return false;
         if (kaTarget == 2 && e instanceof Player) return false;
-        if (mc.player.getEyePosition().distanceTo(e.getBoundingBox().getCenter()) > Math.min(3.0, kaRange)) return false;
+        if (auraReachDistance(mc.player, e) > Math.min(3.0, kaRange)) return false;
         return !kaNoWalls || mc.player.hasLineOfSight(e);
     }
 
@@ -452,7 +461,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return;
         Vec3 aim = t.getBoundingBox().getCenter();
         Vec3 eye = mc.player.getEyePosition();
-        if (eye.distanceTo(aim) > Math.min(3.0, kaRange)) return;
+        if (auraReachDistance(mc.player, t) > Math.min(3.0, kaRange)) return;
         if (kaNoWalls && !mc.player.hasLineOfSight(t)) return;
         // Manual mode never moves the camera: attack only the entity actually under the crosshair.
         if (kaRotation == 3) {
@@ -474,7 +483,13 @@ public class PupsVisualClient implements ClientModInitializer {
             if (Math.abs(wrap(ty - mc.player.getYRot())) > 12f || Math.abs(tp - mc.player.getXRot()) > 12f) return;
         }
         if (mc.player.getAttackStrengthScale(0.5f) < (kaCritOnly ? 1.0f : kaCharge)) return;
-        if (kaCritOnly && !canAuraCrit(mc.player)) return;
+        if (kaCritOnly) {
+            if (!canAuraCrit(mc.player)) return;
+            // Send sprint stop before the attack packet; sprinting prevents vanilla criticals.
+            mc.player.setSprinting(false);
+            mc.player.connection.send(new net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket(
+                mc.player, net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
+        }
         if (autoMace && maxMaceDamage && mc.player.fallDistance < 8.0f) return;
         if (autoMace && findMaceSlot(mc.player) < 0) return;
         mc.gameMode.attack(mc.player, t);
@@ -485,7 +500,7 @@ public class PupsVisualClient implements ClientModInitializer {
     private static boolean canAuraCrit(Player p) {
         return !p.onGround() && p.fallDistance > 0.0f
             && !p.onClimbable() && !p.isInWater() && !p.isInLava()
-            && !p.isPassenger() && !p.isSprinting()
+            && !p.isPassenger()
             && !p.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
     }
 
