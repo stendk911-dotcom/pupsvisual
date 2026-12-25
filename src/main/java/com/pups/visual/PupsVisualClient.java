@@ -92,7 +92,7 @@ public class PupsVisualClient implements ClientModInitializer {
         try { Files.createDirectories(friendsFile().getParent()); Files.write(friendsFile(), FRIENDS); } catch (Exception e) { msg("Не удалось сохранить друзей"); }
     }
     private static boolean isFriend(LivingEntity e) {
-        return e instanceof Player && FRIENDS.contains(e.getGameProfile().name().toLowerCase(Locale.ROOT));
+        return e instanceof Player player && FRIENDS.contains(player.getName().getString().toLowerCase(Locale.ROOT));
     }
     private static LivingEntity target = null;
     private static int lastAuraAttackTick = Integer.MIN_VALUE;
