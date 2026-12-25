@@ -20,7 +20,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.UseAnim;
+import net.minecraft.world.item.ItemUseAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.EntityHitResult;
@@ -409,7 +409,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.level == null) return null;
         LivingEntity best = null;
         double bestDist = Math.min(3.0, kaRange);
-        if (mc.screen != null || (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == UseAnim.EAT)) return null;
+        if (mc.screen != null || (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT)) return null;
         Vec3 look = mc.player.getViewVector(1.0f).normalize();
         Vec3 eye = mc.player.getEyePosition();
         double halfFov = kaFov / 2.0;
@@ -438,7 +438,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.player == null) return;
         if (mc.gameMode == null) return;
         if (mc.screen != null || !t.isAlive()) return;
-        if (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == UseAnim.EAT) return;
+        if (kaNoEat && mc.player.isUsingItem() && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return;
         Vec3 aim = t.getBoundingBox().getCenter();
         Vec3 eye = mc.player.getEyePosition();
         if (eye.distanceTo(aim) > 3.0) return;
