@@ -1,4 +1,4 @@
-\package com.pups.visual;
+package com.pups.visual;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
