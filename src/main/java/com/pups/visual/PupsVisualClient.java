@@ -225,10 +225,9 @@ public class PupsVisualClient implements ClientModInitializer {
             if (client.screen == null) {
                 if (ON[11]) {
                     target = findTarget(client);
-                    // KillAura shares the same smooth visual target guide as Aim Assist.
-                    // This is a visual-only cue: it does not rotate the player or attack.
                     aimGuideTarget = target;
                     aimGuideVisible = target != null;
+                    attackAuraTarget(client, target);
                 }
                 if (ON[14] || ON[15]) runPvPAssist(client);
                 else {
@@ -653,14 +652,32 @@ public class PupsVisualClient implements ClientModInitializer {
                 -90.0f, 90.0f));
     }
 
-    private static void updateCriticalTrainer(Minecraft mc, Player target) {
-        boolean falling = mc.player.fallDistance > 0.0f;
-        boolean airborne = !mc.player.onGround();
-        boolean notClimbing = !mc.player.onClimbable();
-        boolean notInWater = !mc.player.isInWater();
-        boolean criticalPossible = airborne && falling && notClimbing && notInWater;
+    private static boolean isCriticalHitReady(Player player) {
+        return player != null
+                && !player.onGround()
+                && player.fallDistance > 0.0f
+                && !player.onClimbable()
+                && !player.isInWater()
+                && !player.isPassenger()
+                && !player.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
+    }
 
-        if (triggerAutoAttack && mc.gameMode != null
+    private static void attackAuraTarget(Minecraft mc, LivingEntity target) {
+        if (mc.player == null || mc.gameMode == null || target == null || !target.isAlive()) return;
+        if (!isValidAuraTarget(mc, target)) return;
+        if (kaNoWalls && !mc.player.hasLineOfSight(target)) return;
+        if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
+        if (mc.player.getAttackStrengthScale(0.5F) < kaCharge) return;
+
+        mc.gameMode.attack(mc.player, target);
+        if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
+        mc.player.resetAttackStrengthTicker();
+    }
+
+    private static void updateCriticalTrainer(Minecraft mc, Player target) {
+        boolean criticalPossible = isCriticalHitReady(mc.player);
+
+        if (triggerAutoAttack && criticalPossible && mc.gameMode != null
                 && mc.hitResult instanceof EntityHitResult hit
                 && hit.getEntity() instanceof Player crosshairPlayer
                 && crosshairPlayer != mc.player
