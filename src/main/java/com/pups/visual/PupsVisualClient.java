@@ -1,4 +1,4 @@
-package com.pups.visual;
+\package com.pups.visual;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
@@ -43,13 +43,13 @@ public class PupsVisualClient implements ClientModInitializer {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
         "Анимация удара", "Килл-аура", "Аир-стак", "Помощник сервера",
-        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт"
+        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true, false, false, false, false, false, false
+        true, false, false, true, false, false, false, false, false, false, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -64,6 +64,10 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean kaNoWalls = true;
     public static int kaRotation = 4; // 0 мгновенная, 1 быстрая, 2 плавная, 3 ручная, 4 свободная
     public static boolean kaCritOnly = false;
+    public static boolean kaHolyTimeCompat = false;
+    public static boolean tagsEnabled = false;
+    public static boolean autoSwapEnabled = false;
+    private static String lastHeldCategory = "";
     public static boolean autoMace = false;
     public static boolean maxMaceDamage = false;
     private static int previousMaceSlot = -1;
@@ -119,11 +123,13 @@ public class PupsVisualClient implements ClientModInitializer {
     private static int entityCounterTicks = 0;
     private static int waitingBindIndex = -1;
     private static String waitingItemBindName = null;
+    private static String waitingServerBindName = null;
+    private static final String[] SERVER_ITEMS = {"дезориентация", "явная пыль", "снежок заморозка", "заряд ветра", "трапка", "эндер жемчуг"};
     private static final String[] SHORT_NAMES = {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
         "Swing Animation", "KillAura", "Air Stuck", "Server Helper",
-        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP"
+        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap"
     };
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
@@ -135,6 +141,8 @@ public class PupsVisualClient implements ClientModInitializer {
     public static void flip(int i) {
         ON[i] = !ON[i];
         Minecraft mc = Minecraft.getInstance();
+        if (i == 20) tagsEnabled = ON[20];
+        if (i == 21) autoSwapEnabled = ON[21];
         if (mc.options == null) return;
         if (i == 3) mc.options.gamma().set(ON[3] ? gammaValue : 1.0);
     }
@@ -179,6 +187,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 itemBindState.put(e.getKey(), pressed);
             }
 
+            if (autoSwapEnabled && client.screen == null) updateAutoSwap(client);
             // Automatic mace switching is disabled in this safe build.
             for (Map.Entry<String, Integer> e : serverBinds.entrySet()) {
                 boolean pressed = client.screen == null && isBindPressed(e.getValue());
@@ -306,6 +315,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[10]) drawSwing(g, mc, w, h);
             if (ON[17]) drawKeystrokes(g, mc, w, h);
             if (ON[18]) drawEntityCounter(g, mc, w);
+            if (ON[20] && tagsEnabled) drawPlayerTags(g, mc, w, h);
             if (ON[7]) drawRadar(g, mc, w, h);
             if (ON[6]) drawTracers(g, mc, w, h);
             if (ON[5]) drawEsp(g, mc, w, h);
@@ -467,6 +477,8 @@ public class PupsVisualClient implements ClientModInitializer {
         else if (name.equals("macehelper") || name.equals("мейсхелпер")) flip(16);
         else if (name.equals("keystrokes")) flip(17);
         else if (name.equals("entitycounter")) flip(18);
+        else if (name.equals("tags")) { tagsEnabled = !tagsEnabled; ON[20] = tagsEnabled; }
+        else if (name.equals("autoswap")) { autoSwapEnabled = !autoSwapEnabled; ON[21] = autoSwapEnabled; }
     }
         private static void selectSlot(Player p, int i) {
         try {
@@ -487,8 +499,11 @@ public class PupsVisualClient implements ClientModInitializer {
         for (int i = 0; i < 9; i++) {
             ItemStack stack = mc.player.getInventory().getItem(i);
             if (!stack.isEmpty()) {
-                String n = stack.getHoverName().getString().toLowerCase();
-                boolean matches = name.equalsIgnoreCase("mace") ? stack.is(Items.MACE) : n.contains(name.toLowerCase());
+                String n = stack.getHoverName().getString().toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+                String query = name.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+                boolean matches = name.equalsIgnoreCase("mace") ? stack.is(Items.MACE)
+                        : name.equalsIgnoreCase("эндер жемчуг") ? stack.is(Items.ENDER_PEARL)
+                        : n.contains(query) || query.contains(n);
                 if (matches) {
                     selectSlot(mc.player, i);
                     // Mace has no right-click use action: the helper selects its hotbar slot.
@@ -502,6 +517,68 @@ public class PupsVisualClient implements ClientModInitializer {
             }
         }
         if (mc.player != null) mc.player.displayClientMessage(Component.literal("Предмет не найден: " + name), false);
+    }
+
+    private static String itemCategory(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "";
+        String name = stack.getHoverName().getString().toLowerCase(Locale.ROOT);
+        if (name.contains("талисман")) return "талисман";
+        if (name.contains("сфер")) return "сфера";
+        if (name.contains("щит")) return "щит";
+        return stack.getItem().toString();
+    }
+
+    private static void updateAutoSwap(Minecraft mc) {
+        if (mc.player == null || mc.gameMode == null) return;
+        int selected = mc.player.getInventory().getSelectedSlot();
+        ItemStack held = mc.player.getInventory().getItem(selected);
+        if (!held.isEmpty()) {
+            lastHeldCategory = itemCategory(held);
+            return;
+        }
+        if (lastHeldCategory.isEmpty()) return;
+        for (int slot = 9; slot < 36; slot++) {
+            ItemStack candidate = mc.player.getInventory().getItem(slot);
+            if (!candidate.isEmpty() && itemCategory(candidate).equals(lastHeldCategory)) {
+                mc.gameMode.handleInventoryMouseClick(mc.player.inventoryMenu.containerId,
+                        slot, selected, net.minecraft.world.inventory.ClickType.SWAP, mc.player);
+                lastHeldCategory = "";
+                return;
+            }
+        }
+    }
+
+    private static String compactStack(ItemStack stack) {
+        return stack == null || stack.isEmpty() ? "—" : stack.getHoverName().getString();
+    }
+
+    private static void drawPlayerTags(GuiGraphics g, Minecraft mc, int w, int h) {
+        if (mc.player == null || mc.level == null) return;
+        int renderedTags = 0;
+        for (Player p : mc.level.players()) {
+            if (renderedTags >= 12) break;
+            if (p == mc.player || !p.isAlive() || mc.player.distanceTo(p) > espRange) continue;
+            int[] pos = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() + 0.35, p.getZ(), w, h);
+            if (pos == null || pos[0] < 0 || pos[0] >= w || pos[1] < 0 || pos[1] >= h) continue;
+            String nick = p.getDisplayName().getString();
+            String armor = "Броня: ";
+            for (ItemStack piece : p.getArmorSlots()) {
+                if (!piece.isEmpty()) armor += piece.getHoverName().getString() + " ";
+            }
+            if (armor.equals("Броня: ")) armor += "нет";
+            String weapon = "Меч: " + compactStack(p.getMainHandItem());
+            String offhand = "Талисман/сфера: " + compactStack(p.getOffhandItem());
+            String[] rows = {nick, armor, weapon, offhand};
+            int y = pos[1] - rows.length * 10;
+            for (String row : rows) {
+                int tw = mc.font.width(row);
+                int x = pos[0] - tw / 2;
+                g.fill(x - 3, y - 1, x + tw + 3, y + 9, 0xAA101018);
+                g.drawString(mc.font, row, x, y, isFriend(p) ? 0xFF55FF88 : 0xFFFFFFFF, true);
+                y += 10;
+            }
+            renderedTags++;
+        }
     }
 
     /**
@@ -668,6 +745,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (kaNoWalls && !mc.player.hasLineOfSight(target)) return;
         if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
         if (mc.player.getAttackStrengthScale(0.5F) < kaCharge) return;
+        if (kaHolyTimeCompat && mc.player.getAttackStrengthScale(0.5F) < 0.92F) return;
 
         mc.gameMode.attack(mc.player, target);
         if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
@@ -773,11 +851,12 @@ public class PupsVisualClient implements ClientModInitializer {
         if (!mc.player.swinging) return;
         int cx = w / 2;
         int cy = h / 2;
-        for (int a = -50; a <= 50; a += 4) {
+        int radius = Math.max(8, (int) (swingSize * 0.62f));
+        for (int a = -24; a <= 24; a += 6) {
             double rad = Math.toRadians(a - 90);
-            int x = cx + (int) (Math.cos(rad) * swingSize);
-            int y = cy + (int) (Math.sin(rad) * swingSize);
-            g.fill(x, y, x + 1, y + 1, visualColor);
+            int x = cx + (int) (Math.cos(rad) * radius);
+            int y = cy + (int) (Math.sin(rad) * radius);
+            g.fill(x, y, x + 1, y + 1, (visualColor & 0x00FFFFFF) | 0x99000000);
         }
     }
 
@@ -988,7 +1067,7 @@ public class PupsVisualClient implements ClientModInitializer {
         private static final int[][] GROUPS = {
             {11, 14, 15, 16},            // Combat
             {12},                         // Movement
-            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18}, // Visuals
+            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21}, // Visuals
             {3, 4, 19},                   // Player
             {13}                          // Miscellaneous
         };
@@ -1006,7 +1085,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 6 -> "tracers"; case 7 -> "radar"; case 8 -> "targethud";
                 case 9 -> "crosshair"; case 10 -> "swinganim"; case 11 -> "attackaura";
                 case 12 -> "airstuck"; case 13 -> "serverhelper"; case 14 -> "triggerbot";
-                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; default -> "";
+                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; default -> "";
             };
         }
 
@@ -1044,7 +1123,13 @@ public class PupsVisualClient implements ClientModInitializer {
         }
 
         private void finishBind(int code, String label) {
-            if (waitingItemBindName != null) {
+            if (waitingServerBindName != null) {
+                String itemName = waitingServerBindName;
+                waitingServerBindName = null;
+                itemBinds.put(itemName, code);
+                itemBindState.put(itemName, false);
+                msg("Бинд серверного предмета " + itemName + ": " + label);
+            } else if (waitingItemBindName != null) {
                 String itemName = waitingItemBindName;
                 waitingItemBindName = null;
                 itemBinds.put(itemName, code);
@@ -1063,10 +1148,11 @@ public class PupsVisualClient implements ClientModInitializer {
 
         @Override
         public boolean keyPressed(KeyEvent event) {
-            if (waitingBindIndex >= 0 || waitingItemBindName != null) {
+            if (waitingBindIndex >= 0 || waitingItemBindName != null || waitingServerBindName != null) {
                 if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
                     waitingBindIndex = -1;
                     waitingItemBindName = null;
+                    waitingServerBindName = null;
                     rebuildWidgets();
                     return true;
                 }
@@ -1081,7 +1167,7 @@ public class PupsVisualClient implements ClientModInitializer {
 
         @Override
         public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
-            if (waitingBindIndex >= 0 || waitingItemBindName != null) {
+            if (waitingBindIndex >= 0 || waitingItemBindName != null || waitingServerBindName != null) {
                 int code = 1000 + event.button();
                 String label = event.button() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE ? "WHEEL" : "MOUSE " + (event.button() + 1);
                 finishBind(code, label);
@@ -1099,6 +1185,7 @@ public class PupsVisualClient implements ClientModInitializer {
                         else if (index == 14) Minecraft.getInstance().setScreen(new TriggerBotSettings(this));
                         else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
                         else if (index == 16) Minecraft.getInstance().setScreen(new MaceHelperSettings(this));
+                        else if (index == 13) Minecraft.getInstance().setScreen(new ServerHelperSettings(this));
                         else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
                     } else if (event.button() == 2) {
                         waitingBindIndex = index;
@@ -1173,7 +1260,10 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 8 -> addCycle(x,y,"Положение HUD",()->"справа снизу",()->{});
                 case 9 -> { addCycle(x,y,"Размер прицела",()->String.valueOf(chSize),()->chSize=chSize>=10?2:chSize+2); y+=25; addCycle(x,y,"Промежуток",()->String.valueOf(chGap),()->chGap=chGap>=10?0:chGap+2); y+=25; addCycle(x,y,"Цвет",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();}); y+=25; addCycle(x,y,"Стиль",()->styleNameRu(),()->chStyle=(chStyle+1)%3); }
                 case 10 -> { addCycle(x,y,"Размер анимации",()->String.valueOf(swingSize),()->swingSize=swingSize>=40?10:swingSize+5); y+=25; addCycle(x,y,"Цвет анимации",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();}); }
-                case 13 -> addCycle(x,y,"Помощник сервера",()->"настройки чата",()->{});
+                case 13 -> addCycle(x,y,"Помощник сервера",()->"бинды предметов",()->{});
+                case 20 -> { addToggle(x,y,"Показывать Tags",()->tagsEnabled,v->{tagsEnabled=v;ON[20]=v;}); y+=25;
+                    addCycle(x,y,"Дальность Tags",()->fmt(espRange),()->espRange=espRange>=120?20:espRange+20); }
+                case 21 -> addToggle(x,y,"Auto Swap",()->autoSwapEnabled,v->{autoSwapEnabled=v;ON[21]=v;});
                 default -> addCycle(x,y,"Нет дополнительных параметров",()->"—",()->{});
             }
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,height-45,290,20).build());
@@ -1208,6 +1298,11 @@ public class PupsVisualClient implements ClientModInitializer {
                 kaRotation=(kaRotation+1)%5; b.setMessage(Component.literal("Ротация: " + rotationName()));
             }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> { kaCritOnly=!kaCritOnly; b.setMessage(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ"))); }).bounds(x,y,290,20).build()); y+=25;
+            addRenderableWidget(Button.builder(Component.literal("HolyTime: " + (kaHolyTimeCompat ? "совместимость ВКЛ" : "ВЫКЛ")), b -> {
+                kaHolyTimeCompat = !kaHolyTimeCompat;
+                if (kaHolyTimeCompat) { kaRange = 3.0; kaCharge = 0.92; kaCritOnly = true; }
+                b.setMessage(Component.literal("Профиль HolyTime: " + (kaHolyTimeCompat ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")), b -> {
                 kaNoEat=!kaNoEat; b.setMessage(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")));
             }).bounds(x,y,290,20).build()); y+=25;
@@ -1232,6 +1327,61 @@ public class PupsVisualClient implements ClientModInitializer {
             g.fill(0,0,width,height,0xCC101016);
             g.drawCenteredString(font,"Килл-аура — настройки",width/2,32,0xFFFFFFFF);
             super.render(g,mx,my,delta);
+        }
+        @Override public boolean isPauseScreen() { return false; }
+    }
+
+    private static class ServerHelperSettings extends Screen {
+        private final Screen parent;
+        ServerHelperSettings(Screen parent) { super(Component.literal("Server Helper — бинды")); this.parent = parent; }
+
+        @Override protected void init() {
+            int x = width / 2 - 165, y = 55;
+            for (String item : SERVER_ITEMS) {
+                Integer code = itemBinds.get(item);
+                String label = code == null ? "нет" : keyLabel(code);
+                addRenderableWidget(Button.builder(Component.literal(item + " — " + label), b -> {
+                    waitingBindIndex = -1;
+                    waitingItemBindName = null;
+                    waitingServerBindName = item;
+                    Minecraft.getInstance().setScreen(parent);
+                    if (parent instanceof Menu menu) menu.refreshMenuWidgets();
+                    msg("Нажми клавишу/кнопку мыши для " + item + ". ESC отменяет.");
+                }).bounds(x, y, 250, 20).build());
+                addRenderableWidget(Button.builder(Component.literal("×"), b -> {
+                    itemBinds.remove(item); itemBindState.remove(item);
+                    b.setMessage(Component.literal("Снято"));
+                }).bounds(x + 255, y, 35, 20).build());
+                y += 25;
+            }
+            addRenderableWidget(Button.builder(Component.literal("Добавить игрока под прицелом в друзья"), b -> {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof Player p && p != mc.player) {
+                    String name = p.getName().getString().toLowerCase(Locale.ROOT);
+                    FRIENDS.add(name); saveFriends(); msg("Друг добавлен: " + name);
+                } else msg("Наведи прицел на игрока и нажми кнопку");
+            }).bounds(x, y + 3, 290, 20).build()); y += 30;
+            addRenderableWidget(Button.builder(Component.literal("Список друзей: " + FRIENDS.size()), b ->
+                    msg(FRIENDS.isEmpty() ? "Список друзей пуст" : "Друзья: " + String.join(", ", FRIENDS)))
+                    .bounds(x, y, 290, 20).build()); y += 27;
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
+                    .bounds(x, y, 290, 20).build());
+        }
+
+        @Override public boolean keyPressed(KeyEvent event) {
+            if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+                Minecraft.getInstance().setScreen(parent);
+                return true;
+            }
+            return super.keyPressed(event);
+        }
+        @Override public void render(GuiGraphics g, int mx, int my, float delta) {
+            g.fill(0, 0, width, height, 0xCC101016);
+            g.fill(width / 2 - 180, 30, width / 2 + 180, height - 20, 0xEE171D29);
+            g.fill(width / 2 - 180, 30, width / 2 + 180, 33, 0xFF65B8FF);
+            g.drawCenteredString(font, "SERVER HELPER / ITEM BINDS", width / 2, 40, 0xFFFFFFFF);
+            g.drawCenteredString(font, "Бинд выбирает предмет на панели и использует его", width / 2, height - 14, 0xFFB8C5D8);
+            super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
     }
