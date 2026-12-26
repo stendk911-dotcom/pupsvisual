@@ -71,7 +71,6 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean autoSwapEnabled = false;
     private static String lastHeldCategory = "";
     public static int autoSwapMode = 0; // 0 same category, 1 swords, 2 totem, 3 pearls, 4 shield, 5 talisman/sphere, 6 any
-    private static Player airStuckPlayer = null;
     public static boolean autoMace = false;
     public static boolean maxMaceDamage = false;
     private static int previousMaceSlot = -1;
@@ -87,7 +86,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean optimizerParticles = true;
     public static boolean optimizerFoliage = false, optimizerGrass = false, optimizerFlowers = false, optimizerGrowth = false;
     private static boolean optimizerApplied = false;
-    private static net.minecraft.client.ParticleStatus previousParticleStatus = null;
+    private static Object previousParticleStatus = null;
     private static final double PVP_ASSIST_RANGE = 3.0;
     private static final float PVP_ASSIST_SMOOTHING = 0.68f;
     private static final float AIM_DEADZONE = 0.12f;
@@ -125,8 +124,7 @@ public class PupsVisualClient implements ClientModInitializer {
     private static final Map<String, Integer> serverBinds = new HashMap<>();
     private static final Map<String, Boolean> serverBindState = new HashMap<>();
     private static boolean xWasDown = false;
-    private static boolean airStuckApplied = false;
-    private static boolean previousNoGravity = false;
+    private static final AirStuck airStuck = new AirStuck();
     private static int nearbyOrbCount = 0;
     private static int orbCounterTicks = 0;
     private static int cachedEntityPlayers = 0, cachedEntityMobs = 0;
@@ -179,11 +177,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 if (client.screen == null) client.setScreen(new Menu());
             }
             if (client.player == null || client.level == null) {
-                if (airStuckApplied && airStuckPlayer != null) {
-                    airStuckPlayer.setNoGravity(previousNoGravity);
-                    airStuckApplied = false;
-                    airStuckPlayer = null;
-                }
+                airStuck.tick(false, null);
                 lockedPvPTarget = null;
                 cachedVisualEntities = List.of();
                 visualCacheTicks = 0;
@@ -283,21 +277,8 @@ public class PupsVisualClient implements ClientModInitializer {
                 aimGuideVisible = false;
             }
 
-            if (ON[12]) {
-                if (!airStuckApplied || airStuckPlayer != client.player) {
-                    if (airStuckApplied && airStuckPlayer != null) airStuckPlayer.setNoGravity(previousNoGravity);
-                    previousNoGravity = client.player.isNoGravity();
-                    airStuckPlayer = client.player;
-                    airStuckApplied = true;
-                }
-                client.player.setDeltaMovement(Vec3.ZERO);
-                client.player.setNoGravity(true);
-                client.player.fallDistance = 0.0f;
-            } else if (airStuckApplied) {
-                if (airStuckPlayer != null) airStuckPlayer.setNoGravity(previousNoGravity);
-                airStuckApplied = false;
-                airStuckPlayer = null;
-            }
+            // AirStuck: compatible adaptation of the supplied Shard fall-freeze logic.
+            airStuck.tick(ON[12], client.player);
         });
 
         HudRenderCallback.EVENT.register((g, tick) -> {
@@ -603,17 +584,134 @@ public class PupsVisualClient implements ClientModInitializer {
         }
     }
 
+    // Uses reflection so this source does not depend on a ParticleStatus package name
+    // that changed between Minecraft mapping/version combinations.
+    private static Object readParticleStatus(Minecraft mc) {
+        try {
+            Object option = mc.options.getClass().getMethod("particles").invoke(mc.options);
+            return option.getClass().getMethod("get").invoke(option);
+        } catch (ReflectiveOperationException ignored) { return null; }
+    }
+
+    private static boolean writeParticleStatus(Minecraft mc, Object value) {
+        if (value == null) return false;
+        try {
+            Object option = mc.options.getClass().getMethod("particles").invoke(mc.options);
+            for (java.lang.reflect.Method method : option.getClass().getMethods()) {
+                if (method.getName().equals("set") && method.getParameterCount() == 1
+                        && method.getParameterTypes()[0].isInstance(value)) {
+                    method.invoke(option, value);
+                    return true;
+                }
+            }
+        } catch (ReflectiveOperationException ignored) { }
+        return false;
+    }
+
+    private static Object minimalParticleStatus(Minecraft mc) {
+        Object current = readParticleStatus(mc);
+        if (current instanceof Enum<?> value) {
+            try {
+                @SuppressWarnings({"rawtypes", "unchecked"})
+                Object minimal = Enum.valueOf((Class) value.getDeclaringClass(), "MINIMAL");
+                return minimal;
+            } catch (IllegalArgumentException ignored) { }
+        }
+        return null;
+    }
+
     private static void applyOptimizer(boolean enabled) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.options == null) return;
         if (enabled) {
-            if (!optimizerApplied) previousParticleStatus = mc.options.particles().get();
-            if (optimizerParticles) mc.options.particles().set(net.minecraft.client.ParticleStatus.MINIMAL);
-            else if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
+            if (!optimizerApplied) previousParticleStatus = readParticleStatus(mc);
+            if (optimizerParticles) writeParticleStatus(mc, minimalParticleStatus(mc));
+            else if (previousParticleStatus != null) writeParticleStatus(mc, previousParticleStatus);
             optimizerApplied = true;
         } else if (optimizerApplied) {
-            if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
+            if (previousParticleStatus != null) writeParticleStatus(mc, previousParticleStatus);
             optimizerApplied = false;
+        }
+    }
+
+    /**
+     * Fabric-side adaptation of the supplied AirStuck. The original source depends
+     * on Nebula's Module/EventListener/PacketEvent/RotationController APIs, which
+     * are not part of this Fabric project. This keeps the Shard fall-freeze cycle
+     * without importing those unavailable dependencies.
+     */
+    private static final class AirStuck {
+        private static final long RELEASE_INTERVAL_NANOS = 1_200_000_000L;
+        private Player sessionPlayer;
+        private Vec3 freezePosition = Vec3.ZERO;
+        private Vec3 savedVelocity = Vec3.ZERO;
+        private float savedFallDistance;
+        private long frozenAt;
+        private boolean frozen;
+        private boolean releasing;
+
+        void tick(boolean enabled, Player player) {
+            if (!enabled || player == null) {
+                if (frozen && sessionPlayer != null && sessionPlayer.isAlive()) {
+                    sessionPlayer.setDeltaMovement(savedVelocity);
+                    sessionPlayer.fallDistance = savedFallDistance;
+                }
+                reset();
+                return;
+            }
+            if (sessionPlayer != player) reset();
+            sessionPlayer = player;
+
+            if (player.onGround()) {
+                frozen = false;
+                releasing = false;
+                savedVelocity = player.getDeltaMovement();
+                savedFallDistance = player.fallDistance;
+                return;
+            }
+
+            if (releasing) {
+                releasing = false;
+                savedVelocity = player.getDeltaMovement();
+                savedFallDistance = player.fallDistance;
+                if (player.getDeltaMovement().y < 0.0 && player.fallDistance > 0.0f) {
+                    freezePosition = player.position();
+                    frozen = true;
+                    frozenAt = System.nanoTime();
+                }
+            }
+
+            if (!frozen) {
+                savedVelocity = player.getDeltaMovement();
+                savedFallDistance = player.fallDistance;
+                if (savedFallDistance >= 0.45f && savedVelocity.y < 0.0) {
+                    freezePosition = player.position();
+                    frozen = true;
+                    frozenAt = System.nanoTime();
+                }
+            }
+
+            if (frozen && System.nanoTime() - frozenAt >= RELEASE_INTERVAL_NANOS) {
+                frozen = false;
+                releasing = true;
+                player.setDeltaMovement(savedVelocity);
+                player.fallDistance = savedFallDistance;
+                return;
+            }
+            if (frozen) {
+                player.setDeltaMovement(Vec3.ZERO);
+                player.setPos(freezePosition.x, freezePosition.y, freezePosition.z);
+            }
+        }
+
+        private void reset() {
+            sessionPlayer = null;
+            freezePosition = Vec3.ZERO;
+            savedVelocity = Vec3.ZERO;
+            savedFallDistance = 0.0f;
+            frozenAt = 0L;
+            frozen = false;
+            releasing = false;
         }
     }
 
