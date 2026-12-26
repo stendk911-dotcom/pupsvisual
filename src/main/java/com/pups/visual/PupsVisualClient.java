@@ -79,7 +79,8 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double aimFov = 32.0;
     public static boolean aimOnlyWhileAttacking = true;
     public static boolean triggerPlayersOnly = true;
-    public static boolean hudFps = true, hudTime = true, hudCoords = true;\n    public static boolean hudSpeed = true, hudDirection = true;
+    public static boolean hudFps = true, hudTime = true, hudCoords = true;
+    public static boolean hudSpeed = true, hudDirection = true;
     public static boolean espPlayers = true, espMobs = true;
     public static int visualColor = 0xFF55FFFF;
 
