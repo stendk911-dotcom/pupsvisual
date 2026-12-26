@@ -32,6 +32,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.nio.file.Files;
@@ -44,13 +45,13 @@ public class PupsVisualClient implements ClientModInitializer {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
         "Анимация удара", "Килл-аура", "Аир-стак", "Помощник сервера",
-        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows"
+        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows", "Optimizer"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true, false, false, false, false, false, false, false, false, false
+        true, false, false, true, false, false, false, false, false, false, false, false, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -81,6 +82,12 @@ public class PupsVisualClient implements ClientModInitializer {
     public static int chStyle = 0;
     public static int swingSize = 22;
     public static double radarRange = 50.0;
+    public static int arrowsDistance = 82;
+    public static int arrowsSize = 9;
+    public static boolean optimizerParticles = true;
+    public static boolean optimizerFoliage = false, optimizerGrass = false, optimizerFlowers = false, optimizerGrowth = false;
+    private static boolean optimizerApplied = false;
+    private static net.minecraft.client.ParticleStatus previousParticleStatus = null;
     private static final double PVP_ASSIST_RANGE = 3.0;
     private static final float PVP_ASSIST_SMOOTHING = 0.68f;
     private static final float AIM_DEADZONE = 0.12f;
@@ -123,6 +130,8 @@ public class PupsVisualClient implements ClientModInitializer {
     private static int nearbyOrbCount = 0;
     private static int orbCounterTicks = 0;
     private static int cachedEntityPlayers = 0, cachedEntityMobs = 0;
+    private static List<LivingEntity> cachedVisualEntities = List.of();
+    private static int visualCacheTicks = 0;
     private static int entityCounterTicks = 0;
     private static int waitingBindIndex = -1;
     private static String waitingItemBindName = null;
@@ -132,7 +141,7 @@ public class PupsVisualClient implements ClientModInitializer {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
         "Swing Animation", "KillAura", "Air Stuck", "Server Helper",
-        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows"
+        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows", "Optimizer"
     };
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
@@ -146,6 +155,7 @@ public class PupsVisualClient implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         if (i == 20) tagsEnabled = ON[20];
         if (i == 21) autoSwapEnabled = ON[21];
+        if (i == 23) applyOptimizer(ON[23]);
         if (mc.options == null) return;
         if (i == 3) mc.options.gamma().set(ON[3] ? gammaValue : 1.0);
     }
@@ -174,7 +184,17 @@ public class PupsVisualClient implements ClientModInitializer {
                     airStuckPlayer = null;
                 }
                 lockedPvPTarget = null;
+                cachedVisualEntities = List.of();
+                visualCacheTicks = 0;
                 return;
+            }
+
+            // Cache nearby living entities; HUD render callbacks may run multiple times per tick.
+            if (++visualCacheTicks >= 4 || cachedVisualEntities.isEmpty()) {
+                visualCacheTicks = 0;
+                double visualRadius = Math.max(espRange, radarRange);
+                cachedVisualEntities = List.copyOf(client.level.getEntitiesOfClass(
+                        LivingEntity.class, client.player.getBoundingBox().inflate(visualRadius)));
             }
 
             for (Map.Entry<String, Integer> e : binds.entrySet()) {
@@ -237,6 +257,11 @@ public class PupsVisualClient implements ClientModInitializer {
                 }
             }
             target = null;
+            if (client.hitResult instanceof EntityHitResult aimedHit
+                    && aimedHit.getEntity() instanceof LivingEntity aimedEntity
+                    && aimedEntity != client.player && aimedEntity.isAlive()) {
+                target = aimedEntity;
+            }
             triggerGuideTarget = null;
             if (client.screen == null) {
                 if (ON[11]) {
@@ -491,6 +516,7 @@ public class PupsVisualClient implements ClientModInitializer {
         else if (name.equals("tags")) { tagsEnabled = !tagsEnabled; ON[20] = tagsEnabled; }
         else if (name.equals("autoswap")) { autoSwapEnabled = !autoSwapEnabled; ON[21] = autoSwapEnabled; }
         else if (name.equals("arrows") || name.equals("стрелки")) flip(22);
+        else if (name.equals("optimizer")) flip(23);
     }
         private static void selectSlot(Player p, int i) {
         try {
@@ -572,6 +598,20 @@ public class PupsVisualClient implements ClientModInitializer {
                 lastHeldCategory = "";
                 return;
             }
+        }
+    }
+
+    private static void applyOptimizer(boolean enabled) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options == null) return;
+        if (enabled) {
+            if (!optimizerApplied) previousParticleStatus = mc.options.particles().get();
+            if (optimizerParticles) mc.options.particles().set(net.minecraft.client.ParticleStatus.MINIMAL);
+            else if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
+            optimizerApplied = true;
+        } else if (optimizerApplied) {
+            if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
+            optimizerApplied = false;
         }
     }
 
@@ -919,7 +959,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.level == null) return;
         int cx = w / 2;
         int cy = h / 2;
-        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(espRange))) {
+        for (LivingEntity e : cachedVisualEntities) {
             if (e == mc.player) continue;
             if (!e.isAlive()) continue;
             if (e instanceof Player && !espPlayers) continue;
@@ -946,25 +986,54 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static void drawArrows(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null || mc.level == null) return;
-        int cx=w/2, cy=h/2;
+        final int cx = w / 2, cy = h / 2;
+        final int radius = Math.max(28, Math.min(arrowsDistance, Math.min(w, h) / 2 - 18));
+        final int size = Math.max(5, Math.min(16, arrowsSize));
         for (Player p : mc.level.players()) {
-            if (p==mc.player || !p.isAlive()) continue;
-            int[] point=screenPos(mc,p.getX(),p.getY()+p.getBbHeight()*0.55,p.getZ(),w,h);
-            if (point!=null && point[0]>=12 && point[0]<w-12 && point[1]>=12 && point[1]<h-12) continue;
-            Vec3 delta=new Vec3(p.getX()-mc.player.getX(),p.getY()+p.getBbHeight()*0.5-mc.player.getEyeY(),p.getZ()-mc.player.getZ());
-            Vec3 look=mc.player.getViewVector(1.0f);
-            double forward=delta.dot(look);
-            double side=look.cross(new Vec3(0,1,0)).dot(delta);
-            double angle=Math.atan2(side,forward);
-            int radius=Math.max(34,Math.min(w,h)/2-28);
-            int x=cx+(int)(Math.sin(angle)*radius), y=cy-(int)(Math.cos(angle)*radius);
-            int color=isFriend(p)?0xFF55FF88:0xFFFF5555;
-            double a=angle;
-            int tipX=x+(int)(Math.sin(a)*7), tipY=y-(int)(Math.cos(a)*7);
-            int leftX=x+(int)(Math.sin(a+2.55)*7), leftY=y-(int)(Math.cos(a+2.55)*7);
-            int rightX=x+(int)(Math.sin(a-2.55)*7), rightY=y-(int)(Math.cos(a-2.55)*7);
-            drawLine(g,tipX,tipY,leftX,leftY,color); drawLine(g,tipX,tipY,rightX,rightY,color);
-            drawLine(g,leftX,leftY,rightX,rightY,color);
+            if (p == mc.player || !p.isAlive() || p.isSpectator()) continue;
+            int[] projected = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() * 0.55, p.getZ(), w, h);
+            if (projected != null && projected[0] >= 8 && projected[0] < w - 8 && projected[1] >= 8 && projected[1] < h - 8) continue;
+            double dx = p.getX() - mc.player.getX();
+            double dz = p.getZ() - mc.player.getZ();
+            double relative = Math.atan2(-dx, dz) - Math.toRadians(mc.player.getYRot());
+            // Clamp the marker to an inset ellipse so it stays close to the crosshair and never clips.
+            int x = cx + (int)(Math.sin(relative) * radius);
+            int y = cy - (int)(Math.cos(relative) * radius);
+            int color = isFriend(p) ? 0xFF55FF88 : 0xFFFF596B;
+            double a = relative;
+            double ux = Math.sin(a), uy = -Math.cos(a);
+            double px = Math.cos(a), py = Math.sin(a);
+            int tipX = x + (int)(ux * size), tipY = y + (int)(uy * size);
+            int baseX = x - (int)(ux * size * 0.65), baseY = y - (int)(uy * size * 0.65);
+            int lX = baseX + (int)(px * size * 0.72), lY = baseY + (int)(py * size * 0.72);
+            int rX = baseX - (int)(px * size * 0.72), rY = baseY - (int)(py * size * 0.72);
+            // Filled, outlined arrow with a small distance label.
+            fillTriangle(g, tipX, tipY, lX, lY, rX, rY, color);
+            drawLine(g, tipX, tipY, lX, lY, 0xFF10131A);
+            drawLine(g, tipX, tipY, rX, rY, 0xFF10131A);
+            drawLine(g, lX, lY, rX, rY, 0xFF10131A);
+            String distance = Integer.toString((int)mc.player.distanceTo(p));
+            int labelW = mc.font.width(distance) + 6;
+            g.fill(x - labelW / 2, y + size + 1, x + labelW / 2, y + size + 12, 0xAA10131A);
+            g.drawCenteredString(mc.font, distance, x, y + size + 2, 0xFFFFFFFF);
+        }
+    }
+
+    private static void fillTriangle(GuiGraphics g, int x1, int y1, int x2, int y2, int x3, int y3, int color) {
+        int minY = Math.min(y1, Math.min(y2, y3));
+        int maxY = Math.max(y1, Math.max(y2, y3));
+        for (int y = minY; y <= maxY; y++) {
+            double[] xs = new double[3];
+            int count = 0;
+            int[] xx = {x1, x2, x3}, yy = {y1, y2, y3};
+            for (int i = 0; i < 3; i++) {
+                int j = (i + 1) % 3;
+                if ((yy[i] <= y && yy[j] > y) || (yy[j] <= y && yy[i] > y)) {
+                    xs[count++] = xx[i] + (double)(y - yy[i]) * (xx[j] - xx[i]) / (yy[j] - yy[i]);
+                }
+            }
+            if (count == 2) g.fill((int)Math.floor(Math.min(xs[0], xs[1])), y,
+                    (int)Math.ceil(Math.max(xs[0], xs[1])) + 1, y + 1, color);
         }
     }
 
@@ -992,7 +1061,7 @@ public class PupsVisualClient implements ClientModInitializer {
         for (Player p : mc.level.players()) {
             if (p != mc.player) drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, isFriend(p) ? 0xFF55FF88 : 0xFFFF5555, 2);
         }
-        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(radarRange))) {
+        for (LivingEntity e : cachedVisualEntities) {
             if (e instanceof Player) continue;
             if (!e.isAlive()) continue;
             drawRadarDot(g, mc, e.getX(), e.getZ(), rx, ry, r, 0xFFFFAA55, 1);
@@ -1100,8 +1169,20 @@ public class PupsVisualClient implements ClientModInitializer {
     private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null) return;
         if (mc.level == null) return;
-        if (target == null) return;
-        if (!target.isAlive()) return;
+        if (target == null || !target.isAlive()) return;
+        drawTargetBrackets(g, mc, target, w, h, 0xFFFFFFFF);
+        int[] head = screenPos(mc, target.getX(), target.getY() + target.getBbHeight() + 0.12, target.getZ(), w, h);
+        int[] feet = screenPos(mc, target.getX(), target.getY() + 0.05, target.getZ(), w, h);
+        if (head != null && feet != null) {
+            int top = Math.min(head[1], feet[1]), bottom = Math.max(head[1], feet[1]);
+            int half = Math.max(9, Math.abs(bottom - top) / 4);
+            int left = head[0] - half, right = head[0] + half;
+            int midY = (top + bottom) / 2;
+            int c = 0xFFFFD65A;
+            // Four outward arrow notches make the target square clearly visible.
+            drawLine(g, left - 5, midY, left, midY, c); drawLine(g, right, midY, right + 5, midY, c);
+            drawLine(g, head[0], top - 5, head[0], top, c); drawLine(g, head[0], bottom, head[0], bottom + 5, c);
+        }
         double dist = mc.player.distanceTo(target);
         int tx = w - 160;
         int ty = h - 64;
@@ -1119,7 +1200,7 @@ public class PupsVisualClient implements ClientModInitializer {
     private static void drawEsp(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null) return;
         if (mc.level == null) return;
-        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(espRange))) {
+        for (LivingEntity e : cachedVisualEntities) {
             if (e == mc.player) continue;
             if (!e.isAlive()) continue;
             if (e instanceof Player && !espPlayers) continue;
@@ -1150,7 +1231,7 @@ public class PupsVisualClient implements ClientModInitializer {
         private static final int[][] GROUPS = {
             {11, 14, 15, 16},            // Combat
             {12},                         // Movement
-            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21, 22}, // Visuals
+            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21, 22, 23}, // Visuals
             {3, 4, 19},                   // Player
             {13}                          // Miscellaneous
         };
@@ -1168,7 +1249,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 6 -> "tracers"; case 7 -> "radar"; case 8 -> "targethud";
                 case 9 -> "crosshair"; case 10 -> "swinganim"; case 11 -> "attackaura";
                 case 12 -> "airstuck"; case 13 -> "serverhelper"; case 14 -> "triggerbot";
-                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; case 22 -> "arrows"; default -> "";
+                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; case 22 -> "arrows"; case 23 -> "optimizer"; default -> "";
             };
         }
 
@@ -1269,6 +1350,7 @@ public class PupsVisualClient implements ClientModInitializer {
                         else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
                         else if (index == 16) Minecraft.getInstance().setScreen(new MaceHelperSettings(this));
                         else if (index == 13) Minecraft.getInstance().setScreen(new ServerHelperSettings(this));
+                        else if (index == 22 || index == 23) Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
                         else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
                     } else if (event.button() == 2) {
                         waitingBindIndex = index;
@@ -1348,6 +1430,14 @@ public class PupsVisualClient implements ClientModInitializer {
                     addCycle(x,y,"Дальность Tags",()->fmt(espRange),()->espRange=espRange>=120?20:espRange+20); }
                 case 21 -> { addToggle(x,y,"Auto Swap",()->autoSwapEnabled,v->{autoSwapEnabled=v;ON[21]=v;}); y+=25;
                     addCycle(x,y,"Что пополнять",()->autoSwapModeName(),()->autoSwapMode=(autoSwapMode+1)%7); }
+                case 22 -> { addCycle(x,y,"Дистанция стрелок",()->arrowsDistance+" px",()->arrowsDistance=arrowsDistance>=150?35:arrowsDistance+10); y+=25;
+                    addCycle(x,y,"Размер стрелок",()->arrowsSize+" px",()->arrowsSize=arrowsSize>=14?5:arrowsSize+1); }
+                case 23 -> { addToggle(x,y,"Снижать частицы",()->optimizerParticles,v->{optimizerParticles=v;applyOptimizer(ON[23]);}); y+=25;
+                    addToggle(x,y,"Убрать листву (нужен Mixin/resource pack)",()->optimizerFoliage,v->optimizerFoliage=v); y+=25;
+                    addToggle(x,y,"Убрать траву (нужен Mixin/resource pack)",()->optimizerGrass,v->optimizerGrass=v); y+=25;
+                    addToggle(x,y,"Убрать цветы (нужен Mixin/resource pack)",()->optimizerFlowers,v->optimizerFlowers=v); y+=25;
+                    addToggle(x,y,"Убрать наросты (нужен Mixin/resource pack)",()->optimizerGrowth,v->optimizerGrowth=v); y+=25;
+                    addCycle(x,y,"Применить оптимизацию",()->ON[23]?"ВКЛ":"ВЫКЛ",()->applyOptimizer(ON[23])); }
                 default -> addCycle(x,y,"Нет дополнительных параметров",()->"—",()->{});
             }
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,height-45,290,20).build());
