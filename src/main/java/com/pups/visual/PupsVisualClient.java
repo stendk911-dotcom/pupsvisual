@@ -74,9 +74,9 @@ public class PupsVisualClient implements ClientModInitializer {
     public static int swingSize = 22;
     public static double radarRange = 50.0;
     public static double triggerRange = 4.0;
-    public static double aimRange = 4.5;
+    public static double aimRange = 3.0;
     public static double aimStrength = 20.0;
-    public static double aimFov = 32.0;
+    public static double aimFov = 90.0;
     public static boolean aimOnlyWhileAttacking = false;
     public static boolean triggerPlayersOnly = true;
     public static boolean hudFps = true, hudTime = true, hudCoords = true;
@@ -223,6 +223,10 @@ public class PupsVisualClient implements ClientModInitializer {
             if (client.screen == null) {
                 if (ON[11]) {
                     target = findTarget(client);
+                    // KillAura shares the same smooth visual target guide as Aim Assist.
+                    // This is a visual-only cue: it does not rotate the player or attack.
+                    aimGuideTarget = target;
+                    aimGuideVisible = target != null;
                 }
                 if (ON[14]) runTriggerBot(client);
                 if (ON[15]) runAimAssist(client);
@@ -301,7 +305,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[6]) drawTracers(g, mc, w, h);
             if (ON[5]) drawEsp(g, mc, w, h);
             if (ON[8]) drawTargetHud(g, mc, w, h);
-            if (ON[15]) drawAimGuide(g, mc, w, h);
+            if (ON[15] || ON[11]) drawAimGuide(g, mc, w, h);
             if (ON[11]) g.drawString(mc.font, "Килл-аура: ВКЛ", 6, h - 34, 0xFF55FF55, true);
             if (ON[12]) g.drawString(mc.font, "Аир-стак [X]: ВКЛ", 6, h - 22, 0xFFFF55FF, true);
             if (ON[14]) {
@@ -577,14 +581,28 @@ public class PupsVisualClient implements ClientModInitializer {
         triggerGuideTarget = entity;
     }
 
-    // Visual-only aim guide: never changes player yaw/pitch and never attacks.
+    // Smooth aim assistance only: rotates the view toward a nearby target.
+    // Attacks remain entirely manual; this method never invokes gameMode.attack or sends attack packets.
     private static void runAimAssist(Minecraft mc) {
         aimGuideTarget = null;
         aimGuideVisible = false;
         if (mc.player == null || mc.level == null) return;
         if (aimOnlyWhileAttacking && GLFW.glfwGetMouseButton(GLFW.glfwGetCurrentContext(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) return;
-        aimGuideTarget = findNearestAimTarget(mc, aimRange);
+        aimGuideTarget = findNearestAimTarget(mc, Math.min(3.0, aimRange));
         aimGuideVisible = aimGuideTarget != null;
+        if (aimGuideTarget == null) return;
+
+        Vec3 toTarget = aimGuideTarget.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
+        double horizontal = Math.sqrt(toTarget.x * toTarget.x + toTarget.z * toTarget.z);
+        float targetYaw = (float) (Math.toDegrees(Math.atan2(toTarget.z, toTarget.x)) - 90.0);
+        float targetPitch = (float) -Math.toDegrees(Math.atan2(toTarget.y, horizontal));
+
+        // Small interpolation factor produces a deliberately soft, gradual camera turn.
+        float smoothing = (float) clamp(0.035 + aimStrength * 0.003, 0.035, 0.095);
+        float yawDelta = wrap(targetYaw - mc.player.getYRot());
+        float pitchDelta = targetPitch - mc.player.getXRot();
+        mc.player.setYRot(mc.player.getYRot() + yawDelta * smoothing);
+        mc.player.setXRot(clamp(mc.player.getXRot() + pitchDelta * smoothing, -90.0f, 90.0f));
     }
 
     private static LivingEntity findNearestAimTarget(Minecraft mc, double range) {
@@ -832,7 +850,8 @@ public class PupsVisualClient implements ClientModInitializer {
             aimGuideY = point[1];
         } else {
             // Low-pass interpolation makes the visual cue glide instead of jumping.
-            float markerSmoothing = (float) clamp(0.06 + aimStrength * 0.012, 0.06, 0.30);
+            // Gentle low-pass interpolation: lower values glide more smoothly.
+            float markerSmoothing = (float) clamp(0.045 + aimStrength * 0.006, 0.045, 0.165);
             aimGuideX += (point[0] - aimGuideX) * markerSmoothing;
             aimGuideY += (point[1] - aimGuideY) * markerSmoothing;
         }
@@ -1159,8 +1178,8 @@ public class PupsVisualClient implements ClientModInitializer {
         private final Screen parent;
         AimAssistSettings(Screen parent){super(Component.literal("Настройки аим-ассиста"));this.parent=parent;}
         @Override protected void init(){int x=width/2-145,y=65;
-            addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(aimRange)),b->{aimRange=aimRange>=6?2:aimRange+0.5;b.setMessage(Component.literal("Дальность: "+fmt(aimRange)));}).bounds(x,y,290,20).build());y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Плавность маркера (до 20): "+fmt(aimStrength)),b->{aimStrength=aimStrength>=20?0.5:Math.min(20,aimStrength+1.0);b.setMessage(Component.literal("Скорость наведения (до 20): "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(aimRange)),b->{aimRange=aimRange>=3?1:Math.min(3,aimRange+0.5);b.setMessage(Component.literal("Дальность: "+fmt(aimRange)));}).bounds(x,y,290,20).build());y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Плавность автонаведения (до 20): "+fmt(aimStrength)),b->{aimStrength=aimStrength>=20?0.5:Math.min(20,aimStrength+1.0);b.setMessage(Component.literal("Плавность автонаведения (до 20): "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Угол захвата: "+(int)aimFov+"°"),b->{aimFov=aimFov>=60?15:aimFov+5;b.setMessage(Component.literal("Угол захвата: "+(int)aimFov+"°"));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")),b->{aimOnlyWhileAttacking=!aimOnlyWhileAttacking;b.setMessage(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());}
