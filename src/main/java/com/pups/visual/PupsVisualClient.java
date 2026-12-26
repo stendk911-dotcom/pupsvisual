@@ -23,6 +23,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemUseAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 import java.time.LocalTime;
@@ -74,7 +75,10 @@ public class PupsVisualClient implements ClientModInitializer {
     public static int swingSize = 22;
     public static double radarRange = 50.0;
     private static final double PVP_ASSIST_RANGE = 3.0;
-    private static final float PVP_ASSIST_SMOOTHING = 0.26f;
+    private static final float PVP_ASSIST_SMOOTHING = 0.68f;
+    private static final float AIM_DEADZONE = 0.12f;
+    private static Player lockedPvPTarget = null;
+    public static boolean triggerAutoAttack = true;
     private static String triggerTrainerStatus = "No player nearby";
     public static boolean hudFps = true, hudTime = true, hudCoords = true;
     public static boolean hudSpeed = true, hudDirection = true;
@@ -153,6 +157,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 if (client.screen == null) client.setScreen(new Menu());
             }
             if (client.player == null || client.level == null) {
+                lockedPvPTarget = null;
                 airStuckApplied = false;
                 return;
             }
@@ -310,7 +315,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[11]) g.drawString(mc.font, "Килл-аура: ВКЛ", 6, h - 34, 0xFF55FF55, true);
             if (ON[12]) g.drawString(mc.font, "Аир-стак [X]: ВКЛ", 6, h - 22, 0xFFFF55FF, true);
             if (ON[14]) g.drawString(mc.font, "Trigger Trainer: " + triggerTrainerStatus, 6, h - 46, 0xFFFFAA55, true);
-            if (ON[15]) g.drawString(mc.font, "Aim Assist: ВКЛ (3 блока)", 6, h - 58, 0xFF55FFFF, true);
+            if (ON[15]) g.drawString(mc.font, "Aim Assist: ВКЛ (3 блока, быстрый)", 6, h - 58, 0xFF55FFFF, true);
         });
     }
 
@@ -593,6 +598,16 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private static Player findPvPAssistTarget(Minecraft mc) {
+        // Keep the current target while it remains valid and in range.
+        // This hysteresis prevents rapid target switching and camera shake.
+        if (lockedPvPTarget != null
+                && lockedPvPTarget.isAlive()
+                && !lockedPvPTarget.isSpectator()
+                && mc.player.distanceTo(lockedPvPTarget) <= PVP_ASSIST_RANGE) {
+            return lockedPvPTarget;
+        }
+
+        lockedPvPTarget = null;
         Player closestPlayer = null;
         double closestDistance = PVP_ASSIST_RANGE;
         for (Player player : mc.level.players()) {
@@ -603,6 +618,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 closestPlayer = player;
             }
         }
+        lockedPvPTarget = closestPlayer;
         return closestPlayer;
     }
 
@@ -619,14 +635,17 @@ public class PupsVisualClient implements ClientModInitializer {
         float yawDiff = Mth.wrapDegrees(yaw - mc.player.getYRot());
         float pitchDiff = Mth.wrapDegrees(pitch - mc.player.getXRot());
 
-        // Faster when the target is farther from the crosshair, while keeping
-        // each tick interpolated so the camera does not snap or jerk.
+        // Ignore tiny angular noise, then turn quickly for large errors and
+        // ease in near the target to avoid oscillation.
+        if (Math.abs(yawDiff) < AIM_DEADZONE) yawDiff = 0.0f;
+        if (Math.abs(pitchDiff) < AIM_DEADZONE) pitchDiff = 0.0f;
+
         float yawSmoothing = Mth.clamp(
-                PVP_ASSIST_SMOOTHING + Math.abs(yawDiff) * 0.0015f,
-                0.26f, 0.42f);
+                PVP_ASSIST_SMOOTHING + Math.abs(yawDiff) * 0.0060f,
+                0.68f, 0.88f);
         float pitchSmoothing = Mth.clamp(
-                PVP_ASSIST_SMOOTHING + Math.abs(pitchDiff) * 0.0015f,
-                0.26f, 0.42f);
+                PVP_ASSIST_SMOOTHING + Math.abs(pitchDiff) * 0.0060f,
+                0.68f, 0.88f);
 
         mc.player.setYRot(mc.player.getYRot() + yawDiff * yawSmoothing);
         mc.player.setXRot(Mth.clamp(
@@ -641,9 +660,27 @@ public class PupsVisualClient implements ClientModInitializer {
         boolean notInWater = !mc.player.isInWater();
         boolean criticalPossible = airborne && falling && notClimbing && notInWater;
 
+        if (triggerAutoAttack && mc.gameMode != null
+                && mc.hitResult instanceof EntityHitResult hit
+                && hit.getEntity() instanceof Player crosshairPlayer
+                && crosshairPlayer != mc.player
+                && crosshairPlayer.isAlive()
+                && !crosshairPlayer.isSpectator()
+                && !isFriend(crosshairPlayer)
+                && mc.player.distanceTo(crosshairPlayer) <= PVP_ASSIST_RANGE
+                && mc.player.hasLineOfSight(crosshairPlayer)
+                && !mc.player.isUsingItem()
+                && mc.player.getAttackStrengthScale(0.5F) >= 0.92F) {
+            mc.gameMode.attack(mc.player, crosshairPlayer);
+            mc.player.swing(InteractionHand.MAIN_HAND);
+            mc.player.resetAttackStrengthTicker();
+            triggerTrainerStatus = "AUTO HIT: " + crosshairPlayer.getName().getString();
+            return;
+        }
+
         triggerTrainerStatus = criticalPossible
                 ? "CRITICAL READY: " + target.getName().getString()
-                : "Target: " + target.getName().getString() + " | Waiting for critical";
+                : "Target: " + target.getName().getString() + " | Waiting for hit";
     }
 
     private static float clamp(float value, float min, float max) { return Math.max(min, Math.min(max, value)); }
@@ -1187,13 +1224,18 @@ public class PupsVisualClient implements ClientModInitializer {
         TriggerBotSettings(Screen parent) { super(Component.literal("Настройки Trigger Trainer")); this.parent = parent; }
         @Override protected void init() {
             int x = width / 2 - 145, y = 85;
-            addRenderableWidget(Button.builder(Component.literal("Радиус поиска: 3 блока"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Ручная атака — включена"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x, y, 290, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Радиус атаки: 3 блока (по прицелу)"), b -> {})
+                    .bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Автоатака: " + (triggerAutoAttack ? "ВКЛ" : "ВЫКЛ")), b -> {
+                triggerAutoAttack = !triggerAutoAttack;
+                b.setMessage(Component.literal("Автоатака: " + (triggerAutoAttack ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
+                    .bounds(x, y, 290, 20).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float d) {
             g.fill(0, 0, width, height, 0xCC101016);
-            g.drawCenteredString(font, "Trigger Trainer — подсказка критического удара", width / 2, 45, 0xFFFFFFFF);
+            g.drawCenteredString(font, "TriggerBot — автоатака цели под прицелом", width / 2, 45, 0xFFFFFFFF);
             super.render(g, mx, my, d);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -1205,7 +1247,7 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override protected void init() {
             int x = width / 2 - 145, y = 85;
             addRenderableWidget(Button.builder(Component.literal("Дальность: 3 блока"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Плавность: 0.18"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Скорость наведения: высокая, без рывков"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Наведение на ближайшего игрока"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x, y, 290, 20).build());
         }
