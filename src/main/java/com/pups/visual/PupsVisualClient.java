@@ -498,7 +498,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return null;
 
         LivingEntity best = null;
-        double bestDistance = Math.max(0.1, kaRange);
+        double bestDistance = Math.max(0.1, effectiveAuraAttackRange());
         double bestAngle = Double.MAX_VALUE;
         Vec3 eye = mc.player.getEyePosition();
         Vec3 look = mc.player.getViewVector(1.0f).normalize();
@@ -509,7 +509,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (!isValidAuraTarget(mc, entity)) continue;
 
             double distance = auraReachDistance(mc.player, entity);
-            if (distance > kaRange) continue;
+            if (distance >= effectiveAuraAttackRange()) continue;
             if (kaNoWalls && !mc.player.hasLineOfSight(entity)) continue;
 
             Vec3 toTarget = entity.getBoundingBox().getCenter().subtract(eye);
@@ -536,6 +536,11 @@ public class PupsVisualClient implements ClientModInitializer {
         return true;
     }
 
+    // Nebula AttackAura.effectiveAttackRange(): minimum attack range is 3 blocks.
+    private static double effectiveAuraAttackRange() {
+        return Math.max(3.0, kaRange);
+    }
+
     private static double auraReachDistance(Player player, LivingEntity entity) {
         Vec3 eye = player.getEyePosition();
         net.minecraft.world.phys.AABB box = entity.getBoundingBox();
@@ -547,7 +552,7 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static boolean isManualAuraTarget(Minecraft mc, LivingEntity entity) {
         if (!isValidAuraTarget(mc, entity) || mc.screen != null) return false;
-        if (auraReachDistance(mc.player, entity) > kaRange) return false;
+        if (auraReachDistance(mc.player, entity) >= effectiveAuraAttackRange()) return false;
         return !kaNoWalls || mc.player.hasLineOfSight(entity);
     }
 
@@ -961,52 +966,13 @@ public class PupsVisualClient implements ClientModInitializer {
             return "KEY";
         }
 
+        private int panelW() { return Math.max(100, Math.min(210, (width - 48) / 5)); }
+        private int panelX(int group) { return (width - (panelW() * 5 + 32)) / 2 + group * (panelW() + 8); }
+        private int panelTop() { return 48; }
+        private int rowY(int row) { return panelTop() + 32 + row * ROW; }
+
         @Override
-        protected void init() {
-            clearWidgets();
-            int gap = 8;
-            int side = 18;
-            int panelW = Math.max(118, Math.min(220, (width - side * 2 - gap * 4) / 5));
-            int totalW = panelW * 5 + gap * 4;
-            int left = Math.max(8, (width - totalW) / 2);
-            int top = 62;
-
-            for (int group = 0; group < GROUPS.length; group++) {
-                final int gx = left + group * (panelW + gap);
-                int y = top + 32;
-                for (int module : GROUPS[group]) {
-                    final int index = module;
-                    int bindW = 34;
-                    int gearW = 22;
-                    int toggleW = panelW - bindW - gearW - 8;
-                    Button toggle = Button.builder(Component.literal((ON[index] ? "● " : "○ ") + SHORT_NAMES[index]), b -> {
-                        flip(index);
-                        b.setMessage(Component.literal((ON[index] ? "● " : "○ ") + SHORT_NAMES[index]));
-                    }).bounds(gx + 5, y, toggleW, 20).build();
-                    addRenderableWidget(toggle);
-
-                    Button bind = Button.builder(Component.literal(bindName(index)), b -> {
-                        waitingBindIndex = index;
-                        b.setMessage(Component.literal("...") );
-                    }).bounds(gx + 7 + toggleW, y, bindW, 20).build();
-                    addRenderableWidget(bind);
-
-                    Button settings = Button.builder(Component.literal("⚙"), b -> {
-                        waitingBindIndex = -1;
-                        if (index == 12) Minecraft.getInstance().setScreen(new AirStuckSettings(this));
-                        else if (index == 11) Minecraft.getInstance().setScreen(new AttackAuraSettings(this));
-                        else if (index == 14) Minecraft.getInstance().setScreen(new TriggerBotSettings(this));
-                        else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
-                        else if (index == 16) Minecraft.getInstance().setScreen(new MaceHelperSettings(this));
-                        else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
-                    }).bounds(gx + 9 + toggleW + bindW, y, gearW, 20).build();
-                    addRenderableWidget(settings);
-                    y += ROW;
-                }
-            }
-            addRenderableWidget(Button.builder(Component.literal("CLOSE  [ESC]"), b -> onClose())
-                .bounds(width / 2 - 60, height - 29, 120, 20).build());
-        }
+        protected void init() { clearWidgets(); }
 
         // Refresh entry point for sibling screens; Screen.rebuildWidgets() is protected.
         void refreshMenuWidgets() {
@@ -1057,6 +1023,25 @@ public class PupsVisualClient implements ClientModInitializer {
                 finishBind(code, label);
                 return true;
             }
+            double mx = event.x(), my = event.y();
+            for (int group = 0; group < GROUPS.length; group++) {
+                int x = panelX(group);
+                for (int row = 0; row < GROUPS[group].length; row++) {
+                    int y = rowY(row), index = GROUPS[group][row];
+                    if (mx < x || mx >= x + panelW() || my < y || my >= y + ROW) continue;
+                    if (event.button() == 1 || (event.button() == 0 && mx >= x + panelW() - 23)) {
+                        if (index == 12) Minecraft.getInstance().setScreen(new AirStuckSettings(this));
+                        else if (index == 11) Minecraft.getInstance().setScreen(new AttackAuraSettings(this));
+                        else if (index == 14) Minecraft.getInstance().setScreen(new TriggerBotSettings(this));
+                        else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
+                        else if (index == 16) Minecraft.getInstance().setScreen(new MaceHelperSettings(this));
+                        else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
+                    } else if (event.button() == 2) {
+                        waitingBindIndex = index;
+                    } else if (event.button() == 0) flip(index);
+                    return true;
+                }
+            }
             return super.mouseClicked(event, doubleClick);
         }
 
@@ -1068,31 +1053,31 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
             renderBackground(g, mx, my, delta);
-            g.fill(0, 0, width, height, 0x88100D18);
-            int gap = 8;
-            int side = 18;
-            int panelW = Math.max(118, Math.min(220, (width - side * 2 - gap * 4) / 5));
-            int totalW = panelW * 5 + gap * 4;
-            int left = Math.max(8, (width - totalW) / 2);
-            int top = 62;
-            for (int i = 0; i < GROUP_NAMES.length; i++) {
-                int x = left + i * (panelW + gap);
-                int rows = GROUPS[i].length;
-                int bottom = top + 32 + rows * ROW + 8;
-                // Layered translucent blue panels with a subtle shadow and bright edge.
-                g.fill(x + 2, top + 3, x + panelW + 2, bottom + 3, 0x44000008);
-                g.fill(x, top, x + panelW, bottom, PANEL);
-                g.fill(x + 2, top + 27, x + panelW - 1, top + 28, 0x667C3AED);
-                g.fill(x, top, x + panelW, top + 27, 0xFF29213B);
-                g.fill(x, top, x + 2, bottom, ACCENT);
-                g.fill(x + panelW - 1, top + 1, x + panelW, bottom - 1, 0x555B21B6);
-                g.drawCenteredString(font, GROUP_NAMES[i], x + panelW / 2, top + 9, 0xFFF2F6FF);
+            g.fill(0, 0, width, height, 0x99101018);
+            g.fill(0, 0, width, 34, 0xF0171720);
+            g.fill(0, 33, width, 34, ACCENT);
+            g.drawCenteredString(font, "PUPS VISUAL", width / 2, 6, 0xFFFFFFFF);
+            g.drawCenteredString(font, "CLICK GUI", width / 2, 19, 0xFFB7A5E8);
+            for (int group = 0; group < GROUPS.length; group++) {
+                int x = panelX(group), w = panelW(), top = panelTop();
+                int bottom = rowY(GROUPS[group].length) + 4;
+                g.fill(x + 2, top + 3, x + w + 2, bottom + 3, 0x55000000);
+                g.fill(x, top, x + w, bottom, 0xF01B1A24);
+                g.fill(x, top, x + w, top + 27, 0xFF292535);
+                g.fill(x, top, x + w, top + 2, ACCENT);
+                g.drawCenteredString(font, GROUP_NAMES[group], x + w / 2, top + 9, 0xFFF3EEFF);
+                for (int row = 0; row < GROUPS[group].length; row++) {
+                    int index = GROUPS[group][row], y = rowY(row);
+                    boolean hover = mx >= x && mx < x + w && my >= y && my < y + ROW;
+                    boolean enabled = ON[index];
+                    g.fill(x + 3, y, x + w - 3, y + ROW - 2, hover ? 0xFF383246 : enabled ? 0xFF30283F : 0xFF22212B);
+                    if (enabled) g.fill(x + 3, y, x + 5, y + ROW - 2, ACCENT);
+                    g.drawString(font, SHORT_NAMES[index], x + 9, y + 7, enabled ? 0xFFF5EEFF : 0xFFAAA7B5, false);
+                    g.drawString(font, "+", x + w - 15, y + 7, 0xFFB7A5E8, false);
+                }
             }
-            g.fill(0, 0, width, 43, 0xEE171522);
-            g.fill(0, 42, width, 44, ACCENT);
-            g.fill(0, 44, width, 45, 0x555B21B6);
-            g.drawCenteredString(font, "PUPS VISUAL  /  OBSIDIAN", width / 2, 10, 0xFFFFFFFF);
-            g.drawCenteredString(font, (waitingBindIndex >= 0 || waitingItemBindName != null) ? "НАЖМИ КЛАВИШУ ИЛИ КНОПКУ МЫШИ  ·  КОЛЁСИКО = WHEEL  ·  ESC — ОТМЕНА" : "COMBAT  /  MOVEMENT  /  VISUALS  /  PLAYER  /  MISC", width / 2, 27, 0xFFC4B5FD);
+            String hint = waitingBindIndex >= 0 ? "Нажми клавишу для бинда (ESC — отмена)" : "ЛКМ — вкл/выкл  |  ПКМ — настройки  |  СКМ — бинд  |  ESC — закрыть";
+            g.drawCenteredString(font, hint, width / 2, height - 14, 0xFFD4C8EF);
             super.render(g, mx, my, delta);
         }
 
