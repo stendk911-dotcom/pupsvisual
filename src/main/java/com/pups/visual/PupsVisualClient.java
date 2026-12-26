@@ -184,12 +184,34 @@ public class PupsVisualClient implements ClientModInitializer {
                 return;
             }
 
-            // Cache nearby living entities; HUD render callbacks may run multiple times per tick.
-            if (++visualCacheTicks >= 4 || cachedVisualEntities.isEmpty()) {
+            // Shared, throttled entity snapshot for ESP/radar/tags/arrows/counter.
+            // Do not scan the world when none of these features is active.
+            boolean needVisualEntities = ON[5] || ON[6] || ON[7] || ON[18]
+                    || (ON[20] && tagsEnabled) || ON[22];
+            if (!needVisualEntities) {
+                cachedVisualEntities = List.of();
+                cachedEntityPlayers = 0;
+                cachedEntityMobs = 0;
                 visualCacheTicks = 0;
-                double visualRadius = Math.max(espRange, radarRange);
+            } else if (++visualCacheTicks >= 5 || cachedVisualEntities.isEmpty()) {
+                visualCacheTicks = 0;
+                double visualRadius = 8.0;
+                if (ON[5] || ON[6] || ON[18] || (ON[20] && tagsEnabled))
+                    visualRadius = Math.max(visualRadius, espRange);
+                if (ON[7]) visualRadius = Math.max(visualRadius, radarRange);
+                if (ON[22]) visualRadius = Math.max(visualRadius, 64.0);
+                visualRadius = Math.min(128.0, visualRadius);
                 cachedVisualEntities = List.copyOf(client.level.getEntitiesOfClass(
-                        LivingEntity.class, client.player.getBoundingBox().inflate(visualRadius)));
+                        LivingEntity.class, client.player.getBoundingBox().inflate(visualRadius),
+                        entity -> entity != client.player && entity.isAlive()));
+                if (ON[18]) {
+                    cachedEntityPlayers = 0;
+                    cachedEntityMobs = 0;
+                    for (LivingEntity entity : cachedVisualEntities) {
+                        if (entity instanceof Player) cachedEntityPlayers++;
+                        else cachedEntityMobs++;
+                    }
+                }
             }
 
             for (Map.Entry<String, Integer> e : binds.entrySet()) {
@@ -241,15 +263,11 @@ public class PupsVisualClient implements ClientModInitializer {
                     }
                 }
             }
-            if (ON[18] && ++entityCounterTicks >= 10) {
-                entityCounterTicks = 0;
+            // Entity counter reuses the shared snapshot instead of performing
+            // another independent world query every ten ticks.
+            if (!ON[18]) {
                 cachedEntityPlayers = 0;
                 cachedEntityMobs = 0;
-                for (LivingEntity entity : client.level.getEntitiesOfClass(LivingEntity.class,
-                        client.player.getBoundingBox().inflate(espRange))) {
-                    if (entity == client.player || !entity.isAlive()) continue;
-                    if (entity instanceof Player) cachedEntityPlayers++; else cachedEntityMobs++;
-                }
             }
             target = null;
             if (client.hitResult instanceof EntityHitResult aimedHit
@@ -718,9 +736,9 @@ public class PupsVisualClient implements ClientModInitializer {
     private static void drawPlayerTags(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null || mc.level == null) return;
         int rendered = 0;
-        for (Player p : mc.level.players()) {
+        for (LivingEntity candidate : cachedVisualEntities) {\n            if (!(candidate instanceof Player p)) continue;
             if (rendered >= 12) break;
-            if (p == mc.player || !p.isAlive() || mc.player.distanceTo(p) > espRange) continue;
+            if (p == mc.player || !p.isAlive() || mc.player.distanceToSqr(p) > espRange * espRange) continue;
             int[] pos = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() + 0.35, p.getZ(), w, h);
             if (pos == null || pos[0] < 0 || pos[0] >= w || pos[1] < 0 || pos[1] >= h) continue;
             int center = pos[0];
@@ -1089,7 +1107,7 @@ public class PupsVisualClient implements ClientModInitializer {
         final int cx = w / 2, cy = h / 2;
         final int radius = Math.max(28, Math.min(arrowsDistance, Math.min(w, h) / 2 - 18));
         final int size = Math.max(5, Math.min(16, arrowsSize));
-        for (Player p : mc.level.players()) {
+        for (LivingEntity candidate : cachedVisualEntities) {\n            if (!(candidate instanceof Player p)) continue;
             if (p == mc.player || !p.isAlive() || p.isSpectator()) continue;
             int[] projected = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() * 0.55, p.getZ(), w, h);
             if (projected != null && projected[0] >= 8 && projected[0] < w - 8 && projected[1] >= 8 && projected[1] < h - 8) continue;
@@ -1143,11 +1161,14 @@ public class PupsVisualClient implements ClientModInitializer {
         int rx = 68;
         int ry = h - 68;
         int r = 52;
+        // Один фон вместо ~8 500 отдельных fill-вызовов каждый кадр.
+        // Старый пиксельный круг радара был серьёзным источником просадки FPS.
         g.fill(rx - r - 5, ry - r - 18, rx + r + 5, ry + r + 5, 0xAA0B1019);
+        g.fill(rx - r, ry - r, rx + r, ry + r, 0x99101722);
         g.drawCenteredString(mc.font, "РАДАР  " + (int)radarRange + "м", rx, ry - r - 14, 0xFFE5EAF5);
-        for (int yy=-r; yy<=r; yy++) for (int xx=-r; xx<=r; xx++) if (xx*xx+yy*yy<=r*r) g.fill(rx+xx,ry+yy,rx+xx+1,ry+yy+1,0x99101722);
+        // Редкая точечная сетка: 60 точек на окружность вместо 120.
         for (int ring : new int[]{17, 34, 52}) {
-            for (int a = 0; a < 360; a += 3) {
+            for (int a = 0; a < 360; a += 6) {
                 double rad = Math.toRadians(a);
                 int px = rx + (int) (Math.cos(rad) * ring);
                 int py = ry + (int) (Math.sin(rad) * ring);
@@ -1158,13 +1179,16 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
         g.drawCenteredString(mc.font, "N", rx, ry-r-8, 0xFFFFFFFF);
         g.fill(rx - 2, ry - 2, rx + 2, ry + 2, 0xFF65B8FF);
-        for (Player p : mc.level.players()) {
-            if (p != mc.player) drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, isFriend(p) ? 0xFF55FF88 : 0xFFFF5555, 2);
-        }
-        for (LivingEntity e : cachedVisualEntities) {
-            if (e instanceof Player) continue;
-            if (!e.isAlive()) continue;
-            drawRadarDot(g, mc, e.getX(), e.getZ(), rx, ry, r, 0xFFFFAA55, 1);
+        for (LivingEntity entity : cachedVisualEntities) {
+            if (entity == mc.player || !entity.isAlive()) continue;
+            if (entity instanceof Player player) {
+                if (!player.isSpectator()) {
+                    drawRadarDot(g, mc, player.getX(), player.getZ(), rx, ry, r,
+                            isFriend(player) ? 0xFF55FF88 : 0xFFFF5555, 2);
+                }
+            } else {
+                drawRadarDot(g, mc, entity.getX(), entity.getZ(), rx, ry, r, 0xFFFFAA55, 1);
+            }
         }
     }
 
