@@ -562,7 +562,9 @@ public class PupsVisualClient implements ClientModInitializer {
             if (pos == null || pos[0] < 0 || pos[0] >= w || pos[1] < 0 || pos[1] >= h) continue;
             String nick = p.getDisplayName().getString();
             String armor = "Броня: ";
-            for (ItemStack piece : p.getArmorItems()) {
+            // Armor occupies inventory slots 36-39 in the vanilla player container.
+            for (int armorSlot = 36; armorSlot <= 39; armorSlot++) {
+                ItemStack piece = p.getInventory().getItem(armorSlot);
                 if (!piece.isEmpty()) armor += piece.getHoverName().getString() + " ";
             }
             if (armor.equals("Броня: ")) armor += "нет";
