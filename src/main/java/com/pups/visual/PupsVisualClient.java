@@ -62,7 +62,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean kaNoEat = true;
     public static boolean kaNoWalls = true;
     public static int kaRotation = 4; // 0 мгновенная, 1 быстрая, 2 плавная, 3 ручная, 4 свободная
-    public static boolean kaCritOnly = true;
+    public static boolean kaCritOnly = false;
     public static boolean autoMace = false;
     public static boolean maxMaceDamage = false;
     private static int previousMaceSlot = -1;
@@ -1124,7 +1124,7 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override protected void init() {
             int x=width/2-145, y=48;
             addRenderableWidget(Button.builder(Component.literal("Профиль HolyTime (без обхода античита)"), b -> {
-                kaRange=3.0; kaFov=360.0; kaCharge=0.9; kaTarget=1; kaSwing=true; kaRotation=4; kaCritOnly=true; kaNoEat=true; kaNoWalls=true;
+                kaRange=3.0; kaFov=360.0; kaCharge=0.9; kaTarget=1; kaSwing=true; kaRotation=4; kaCritOnly=false; kaNoEat=true; kaNoWalls=true;
                 b.setMessage(Component.literal("Профиль HolyTime применён"));
             }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("Дальность: " + fmt(kaRange)), b -> {
