@@ -23,7 +23,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemUseAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -73,12 +73,9 @@ public class PupsVisualClient implements ClientModInitializer {
     public static int chStyle = 0;
     public static int swingSize = 22;
     public static double radarRange = 50.0;
-    public static double triggerRange = 4.0;
-    public static double aimRange = 3.0;
-    public static double aimStrength = 20.0;
-    public static double aimFov = 90.0;
-    public static boolean aimOnlyWhileAttacking = false;
-    public static boolean triggerPlayersOnly = true;
+    private static final double PVP_ASSIST_RANGE = 3.0;
+    private static final float PVP_ASSIST_SMOOTHING = 0.26f;
+    private static String triggerTrainerStatus = "No player nearby";
     public static boolean hudFps = true, hudTime = true, hudCoords = true;
     public static boolean hudSpeed = true, hudDirection = true;
     public static boolean espPlayers = true, espMobs = true;
@@ -228,8 +225,12 @@ public class PupsVisualClient implements ClientModInitializer {
                     aimGuideTarget = target;
                     aimGuideVisible = target != null;
                 }
-                if (ON[14]) runTriggerBot(client);
-                if (ON[15]) runAimAssist(client);
+                if (ON[14] || ON[15]) runPvPAssist(client);
+                else {
+                    triggerGuideTarget = null;
+                    triggerTrainerStatus = "PvPAssist disabled";
+                    if (!ON[11]) { aimGuideTarget = null; aimGuideVisible = false; }
+                }
                 if (ON[16]) updateMaceSelection(client);
             } else {
                 aimGuideTarget = null;
@@ -308,13 +309,8 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[15] || ON[11]) drawAimGuide(g, mc, w, h);
             if (ON[11]) g.drawString(mc.font, "Килл-аура: ВКЛ", 6, h - 34, 0xFF55FF55, true);
             if (ON[12]) g.drawString(mc.font, "Аир-стак [X]: ВКЛ", 6, h - 22, 0xFFFF55FF, true);
-            if (ON[14]) {
-                String triggerText = triggerGuideTarget != null && triggerGuideTarget.isAlive()
-                        ? "Цель под прицелом: " + triggerGuideTarget.getName().getString()
-                        : "Триггер-индикатор: нет цели";
-                g.drawString(mc.font, triggerText, 6, h - 46, 0xFFFFAA55, true);
-            }
-            if (ON[15]) g.drawString(mc.font, "Аим-подсказка: ВКЛ", 6, h - 58, 0xFF55FFFF, true);
+            if (ON[14]) g.drawString(mc.font, "Trigger Trainer: " + triggerTrainerStatus, 6, h - 46, 0xFFFFAA55, true);
+            if (ON[15]) g.drawString(mc.font, "Aim Assist: ВКЛ (3 блока)", 6, h - 58, 0xFF55FFFF, true);
         });
     }
 
@@ -566,65 +562,88 @@ public class PupsVisualClient implements ClientModInitializer {
         return eye.distanceTo(new Vec3(x, y, z));
     }
 
-    // Visual-only trigger indicator: it reports a valid entity under the crosshair.
-    // It never attacks or sends interaction packets.
-    private static void runTriggerBot(Minecraft mc) {
-        triggerGuideTarget = null;
-        if (mc.player == null || mc.level == null) return;
-        if (!(mc.hitResult instanceof EntityHitResult hit)) return;
-        if (!(hit.getEntity() instanceof LivingEntity entity)) return;
-        if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return;
-        if (mc.player.distanceTo(entity) > triggerRange) return;
-        if (isFriend(entity)) return;
-        if (triggerPlayersOnly && !(entity instanceof Player)) return;
-        if (!mc.player.hasLineOfSight(entity)) return;
-        triggerGuideTarget = entity;
-    }
-
-    // Smooth aim assistance only: rotates the view toward a nearby target.
-    // Attacks remain entirely manual; this method never invokes gameMode.attack or sends attack packets.
-    private static void runAimAssist(Minecraft mc) {
+    // PvPAssist integration: nearest-player selection, soft aim and critical-hit trainer.
+    // The trainer only reports critical readiness; it never performs an attack.
+    private static void runPvPAssist(Minecraft mc) {
         aimGuideTarget = null;
         aimGuideVisible = false;
+        triggerGuideTarget = null;
+
         if (mc.player == null || mc.level == null) return;
-        if (aimOnlyWhileAttacking && GLFW.glfwGetMouseButton(GLFW.glfwGetCurrentContext(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) return;
-        aimGuideTarget = findNearestAimTarget(mc, Math.min(3.0, aimRange));
-        aimGuideVisible = aimGuideTarget != null;
-        if (aimGuideTarget == null) return;
+        if (mc.screen != null || mc.player.isUsingItem()) {
+            triggerTrainerStatus = "Paused";
+            return;
+        }
 
-        Vec3 toTarget = aimGuideTarget.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
-        double horizontal = Math.sqrt(toTarget.x * toTarget.x + toTarget.z * toTarget.z);
-        float targetYaw = (float) (Math.toDegrees(Math.atan2(toTarget.z, toTarget.x)) - 90.0);
-        float targetPitch = (float) -Math.toDegrees(Math.atan2(toTarget.y, horizontal));
+        Player targetPlayer = findPvPAssistTarget(mc);
+        if (targetPlayer == null) {
+            triggerTrainerStatus = "No player nearby";
+            return;
+        }
 
-        // Small interpolation factor produces a deliberately soft, gradual camera turn.
-        float smoothing = (float) clamp(0.035 + aimStrength * 0.003, 0.035, 0.095);
-        float yawDelta = wrap(targetYaw - mc.player.getYRot());
-        float pitchDelta = targetPitch - mc.player.getXRot();
-        mc.player.setYRot(mc.player.getYRot() + yawDelta * smoothing);
-        mc.player.setXRot(clamp(mc.player.getXRot() + pitchDelta * smoothing, -90.0f, 90.0f));
+        if (ON[15]) {
+            aimGuideTarget = targetPlayer;
+            aimGuideVisible = true;
+            smoothPvPAim(mc, targetPlayer);
+        }
+        if (ON[14]) {
+            triggerGuideTarget = targetPlayer;
+            updateCriticalTrainer(mc, targetPlayer);
+        }
     }
 
-    private static LivingEntity findNearestAimTarget(Minecraft mc, double range) {
-        LivingEntity best = null;
-        double bestDist = range;
-        Vec3 eye = mc.player.getEyePosition();
-        Vec3 look = mc.player.getViewVector(1.0f).normalize();
-        double halfFov = Math.max(1.0, Math.min(180.0, aimFov)) * 0.5;
-        for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(range))) {
-            if (e == mc.player || isFriend(e) || !e.isAlive() || e.isSpectator() || !(e instanceof Player)) continue;
-            if (!mc.player.hasLineOfSight(e)) continue;
-            double d = mc.player.distanceTo(e);
-            if (d >= bestDist) continue;
-            Vec3 to = e.getBoundingBox().getCenter().subtract(eye);
-            if (to.lengthSqr() < 1.0E-6) continue;
-            double dot = clamp(look.dot(to.normalize()), -1.0, 1.0);
-            double angle = Math.toDegrees(Math.acos(dot));
-            if (angle > halfFov) continue;
-            bestDist = d;
-            best = e;
+    private static Player findPvPAssistTarget(Minecraft mc) {
+        Player closestPlayer = null;
+        double closestDistance = PVP_ASSIST_RANGE;
+        for (Player player : mc.level.players()) {
+            if (player == mc.player || !player.isAlive() || player.isSpectator()) continue;
+            double distance = mc.player.distanceTo(player);
+            if (distance < closestDistance) {
+                closestDistance = distance;
+                closestPlayer = player;
+            }
         }
-        return best;
+        return closestPlayer;
+    }
+
+    private static void smoothPvPAim(Minecraft mc, Player target) {
+        Vec3 eyes = mc.player.getEyePosition();
+        Vec3 center = target.getBoundingBox().getCenter();
+        double dx = center.x - eyes.x;
+        double dy = center.y - eyes.y;
+        double dz = center.z - eyes.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+
+        float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
+        float yawDiff = Mth.wrapDegrees(yaw - mc.player.getYRot());
+        float pitchDiff = Mth.wrapDegrees(pitch - mc.player.getXRot());
+
+        // Faster when the target is farther from the crosshair, while keeping
+        // each tick interpolated so the camera does not snap or jerk.
+        float yawSmoothing = Mth.clamp(
+                PVP_ASSIST_SMOOTHING + Math.abs(yawDiff) * 0.0015f,
+                0.26f, 0.42f);
+        float pitchSmoothing = Mth.clamp(
+                PVP_ASSIST_SMOOTHING + Math.abs(pitchDiff) * 0.0015f,
+                0.26f, 0.42f);
+
+        mc.player.setYRot(mc.player.getYRot() + yawDiff * yawSmoothing);
+        mc.player.setXRot(Mth.clamp(
+                mc.player.getXRot() + pitchDiff * pitchSmoothing,
+                -90.0f, 90.0f));
+    }
+
+    private static void updateCriticalTrainer(Minecraft mc, Player target) {
+        boolean falling = mc.player.fallDistance > 0.0f;
+        boolean airborne = !mc.player.onGround();
+        boolean notClimbing = !mc.player.isClimbing();
+        boolean notInWater = !mc.player.isInWater();
+        boolean criticalPossible = airborne && falling && notClimbing && notInWater;
+
+        triggerTrainerStatus = criticalPossible
+                ? "CRITICAL READY: " + target.getName().getString()
+                : "Target: " + target.getName().getString() + " | Waiting for critical";
     }
 
     private static float clamp(float value, float min, float max) { return Math.max(min, Math.min(max, value)); }
@@ -851,7 +870,7 @@ public class PupsVisualClient implements ClientModInitializer {
         } else {
             // Low-pass interpolation makes the visual cue glide instead of jumping.
             // Gentle low-pass interpolation: lower values glide more smoothly.
-            float markerSmoothing = (float) clamp(0.045 + aimStrength * 0.006, 0.045, 0.165);
+            float markerSmoothing = 0.18f;
             aimGuideX += (point[0] - aimGuideX) * markerSmoothing;
             aimGuideY += (point[1] - aimGuideY) * markerSmoothing;
         }
@@ -1165,26 +1184,39 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static class TriggerBotSettings extends Screen {
         private final Screen parent;
-        TriggerBotSettings(Screen parent){super(Component.literal("Настройки триггер-бота"));this.parent=parent;}
-        @Override protected void init(){ int x=width/2-145,y=70;
-            addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(triggerRange)),b->{triggerRange=triggerRange>=6?2:triggerRange+0.5;b.setMessage(Component.literal("Дальность: "+fmt(triggerRange)));}).bounds(x,y,290,20).build()); y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Только игроки: "+(triggerPlayersOnly?"ВКЛ":"ВЫКЛ")),b->{triggerPlayersOnly=!triggerPlayersOnly;b.setMessage(Component.literal("Только игроки: "+(triggerPlayersOnly?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build()); y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build()); }
-        @Override public void render(GuiGraphics g,int mx,int my,float d){g.fill(0,0,width,height,0xCC101016);g.drawCenteredString(font,"Триггер-индикатор — цель под прицелом",width/2,35,0xFFFFFFFF);super.render(g,mx,my,d);}
-        @Override public boolean isPauseScreen(){return false;}
+        TriggerBotSettings(Screen parent) { super(Component.literal("Настройки Trigger Trainer")); this.parent = parent; }
+        @Override protected void init() {
+            int x = width / 2 - 145, y = 85;
+            addRenderableWidget(Button.builder(Component.literal("Радиус поиска: 3 блока"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Ручная атака — включена"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x, y, 290, 20).build());
+        }
+        @Override public void render(GuiGraphics g, int mx, int my, float d) {
+            g.fill(0, 0, width, height, 0xCC101016);
+            g.drawCenteredString(font, "Trigger Trainer — подсказка критического удара", width / 2, 45, 0xFFFFFFFF);
+            super.render(g, mx, my, d);
+        }
+        @Override public boolean isPauseScreen() { return false; }
     }
 
     private static class AimAssistSettings extends Screen {
         private final Screen parent;
-        AimAssistSettings(Screen parent){super(Component.literal("Настройки аим-ассиста"));this.parent=parent;}
-        @Override protected void init(){int x=width/2-145,y=65;
-            addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(aimRange)),b->{aimRange=aimRange>=3?1:Math.min(3,aimRange+0.5);b.setMessage(Component.literal("Дальность: "+fmt(aimRange)));}).bounds(x,y,290,20).build());y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Плавность автонаведения (до 20): "+fmt(aimStrength)),b->{aimStrength=aimStrength>=20?0.5:Math.min(20,aimStrength+1.0);b.setMessage(Component.literal("Плавность автонаведения (до 20): "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Угол захвата: "+(int)aimFov+"°"),b->{aimFov=aimFov>=60?15:aimFov+5;b.setMessage(Component.literal("Угол захвата: "+(int)aimFov+"°"));}).bounds(x,y,290,20).build());y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")),b->{aimOnlyWhileAttacking=!aimOnlyWhileAttacking;b.setMessage(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build());y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());}
-        @Override public void render(GuiGraphics g,int mx,int my,float d){g.fill(0,0,width,height,0xCC101016);g.fill(width/2-160,18,width/2+160,height-18,0xEE171D29);g.fill(width/2-160,18,width/2+160,21,0xFF65B8FF);g.drawCenteredString(font,"AIM ASSIST  /  SETTINGS",width/2,30,0xFFFFFFFF);super.render(g,mx,my,d);}
-        @Override public boolean isPauseScreen(){return false;}
+        AimAssistSettings(Screen parent) { super(Component.literal("Настройки Aim Assist")); this.parent = parent; }
+        @Override protected void init() {
+            int x = width / 2 - 145, y = 85;
+            addRenderableWidget(Button.builder(Component.literal("Дальность: 3 блока"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Плавность: 0.18"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Наведение на ближайшего игрока"), b -> {}).bounds(x, y, 290, 20).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x, y, 290, 20).build());
+        }
+        @Override public void render(GuiGraphics g, int mx, int my, float d) {
+            g.fill(0, 0, width, height, 0xCC101016);
+            g.fill(width / 2 - 160, 18, width / 2 + 160, height - 18, 0xEE171D29);
+            g.fill(width / 2 - 160, 18, width / 2 + 160, 21, 0xFF65B8FF);
+            g.drawCenteredString(font, "AIM ASSIST / SETTINGS", width / 2, 45, 0xFFFFFFFF);
+            super.render(g, mx, my, d);
+        }
+        @Override public boolean isPauseScreen() { return false; }
     }
 
     private static class AirStuckSettings extends Screen {
