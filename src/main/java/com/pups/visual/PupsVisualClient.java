@@ -637,7 +637,7 @@ public class PupsVisualClient implements ClientModInitializer {
     private static void updateCriticalTrainer(Minecraft mc, Player target) {
         boolean falling = mc.player.fallDistance > 0.0f;
         boolean airborne = !mc.player.onGround();
-        boolean notClimbing = !mc.player.isClimbing();
+        boolean notClimbing = !mc.player.onClimbable();
         boolean notInWater = !mc.player.isInWater();
         boolean criticalPossible = airborne && falling && notClimbing && notInWater;
 
