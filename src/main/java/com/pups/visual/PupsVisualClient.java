@@ -77,7 +77,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double aimRange = 4.5;
     public static double aimStrength = 20.0;
     public static double aimFov = 32.0;
-    public static boolean aimOnlyWhileAttacking = true;
+    public static boolean aimOnlyWhileAttacking = false;
     public static boolean triggerPlayersOnly = true;
     public static boolean hudFps = true, hudTime = true, hudCoords = true;
     public static boolean hudSpeed = true, hudDirection = true;
@@ -97,9 +97,9 @@ public class PupsVisualClient implements ClientModInitializer {
     }
     private static LivingEntity target = null;
     private static LivingEntity aimGuideTarget = null;
+    private static LivingEntity triggerGuideTarget = null;
     private static float aimGuideX = -1.0f, aimGuideY = -1.0f;
     private static boolean aimGuideVisible = false;
-    private static int lastAuraAttackTick = Integer.MIN_VALUE;
     private static KeyMapping guiKey;
     private static KeyMapping menuKey;
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -219,12 +219,17 @@ public class PupsVisualClient implements ClientModInitializer {
                 }
             }
             target = null;
+            triggerGuideTarget = null;
             if (client.screen == null) {
                 if (ON[11]) {
                     target = findTarget(client);
                 }
+                if (ON[14]) runTriggerBot(client);
                 if (ON[15]) runAimAssist(client);
                 if (ON[16]) updateMaceSelection(client);
+            } else {
+                aimGuideTarget = null;
+                aimGuideVisible = false;
             }
 
             if (ON[12]) {
@@ -299,7 +304,12 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[15]) drawAimGuide(g, mc, w, h);
             if (ON[11]) g.drawString(mc.font, "Килл-аура: ВКЛ", 6, h - 34, 0xFF55FF55, true);
             if (ON[12]) g.drawString(mc.font, "Аир-стак [X]: ВКЛ", 6, h - 22, 0xFFFF55FF, true);
-            if (ON[14]) g.drawString(mc.font, "Триггер-бот: ВКЛ", 6, h - 46, 0xFFFFAA55, true);
+            if (ON[14]) {
+                String triggerText = triggerGuideTarget != null && triggerGuideTarget.isAlive()
+                        ? "Цель под прицелом: " + triggerGuideTarget.getName().getString()
+                        : "Триггер-индикатор: нет цели";
+                g.drawString(mc.font, triggerText, 6, h - 46, 0xFFFFAA55, true);
+            }
             if (ON[15]) g.drawString(mc.font, "Аим-подсказка: ВКЛ", 6, h - 58, 0xFF55FFFF, true);
         });
     }
@@ -552,67 +562,11 @@ public class PupsVisualClient implements ClientModInitializer {
         return eye.distanceTo(new Vec3(x, y, z));
     }
 
-    private static boolean isManualAuraTarget(Minecraft mc, LivingEntity entity) {
-        if (!isValidAuraTarget(mc, entity) || mc.screen != null) return false;
-        if (auraReachDistance(mc.player, entity) >= effectiveAuraAttackRange()) return false;
-        return !kaNoWalls || mc.player.hasLineOfSight(entity);
-    }
-
-    private static void attackTarget(Minecraft mc, LivingEntity entity) {
-        if (mc.player == null || mc.gameMode == null || mc.screen != null) return;
-        if (!isManualAuraTarget(mc, entity)) return;
-        if (lastAuraAttackTick == mc.player.tickCount) return;
-        if (kaNoEat && mc.player.isUsingItem()
-                && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return;
-
-        Vec3 aim = entity.getBoundingBox().getCenter();
-        Vec3 eye = mc.player.getEyePosition();
-        double dx = aim.x - eye.x;
-        double dy = aim.y - eye.y;
-        double dz = aim.z - eye.z;
-        float targetYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float targetPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
-
-        // 0 — мгновенно, 1 — быстро, 2 — плавно, 3 — только текущая цель под прицелом,
-        // 4 — без автоматического изменения камеры.
-        if (kaRotation == 3) {
-            if (!(mc.hitResult instanceof EntityHitResult hit) || hit.getEntity() != entity) return;
-        } else if (kaRotation != 4) {
-            float yawDelta = wrap(targetYaw - mc.player.getYRot());
-            float pitchDelta = targetPitch - mc.player.getXRot();
-            if (kaRotation == 0) {
-                mc.player.setYRot(targetYaw);
-                mc.player.setXRot(targetPitch);
-            } else {
-                float maxStep = kaRotation == 1 ? 45.0f : 18.0f;
-                mc.player.setYRot(mc.player.getYRot() + clamp(yawDelta, -maxStep, maxStep));
-                mc.player.setXRot(clamp(mc.player.getXRot() + clamp(pitchDelta, -maxStep, maxStep), -90.0f, 90.0f));
-            }
-            // Не отправляем атаку, пока камера ещё заметно не доведена до цели.
-            if (Math.abs(wrap(targetYaw - mc.player.getYRot())) > 8.0f
-                    || Math.abs(targetPitch - mc.player.getXRot()) > 8.0f) return;
-        }
-
-        float requiredCharge = kaCritOnly ? 1.0f : (float) clamp(kaCharge, 0.1, 1.0);
-        if (mc.player.getAttackStrengthScale(0.5f) < requiredCharge) return;
-        if (kaCritOnly && !canAuraCrit(mc.player)) return;
-
-        // Повторная проверка непосредственно перед атакой.
-        if (!isManualAuraTarget(mc, entity)) return;
-        lastAuraAttackTick = mc.player.tickCount;
-        mc.gameMode.attack(mc.player, entity);
-        if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
-    }
-
-    private static boolean canAuraCrit(Player player) {
-        return !player.onGround() && player.fallDistance > 0.0f
-                && !player.onClimbable() && !player.isInWater() && !player.isInLava()
-                && !player.isPassenger()
-                && !player.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
-    }
-
+    // Visual-only trigger indicator: it reports a valid entity under the crosshair.
+    // It never attacks or sends interaction packets.
     private static void runTriggerBot(Minecraft mc) {
-        if (mc.player == null || mc.level == null || mc.gameMode == null) return;
+        triggerGuideTarget = null;
+        if (mc.player == null || mc.level == null) return;
         if (!(mc.hitResult instanceof EntityHitResult hit)) return;
         if (!(hit.getEntity() instanceof LivingEntity entity)) return;
         if (entity == mc.player || !entity.isAlive() || entity.isSpectator()) return;
@@ -620,11 +574,7 @@ public class PupsVisualClient implements ClientModInitializer {
         if (isFriend(entity)) return;
         if (triggerPlayersOnly && !(entity instanceof Player)) return;
         if (!mc.player.hasLineOfSight(entity)) return;
-        if (mc.player.getAttackStrengthScale(0.5f) < 1.0f) return;
-        if (lastAuraAttackTick == mc.player.tickCount) return;
-        lastAuraAttackTick = mc.player.tickCount;
-        mc.gameMode.attack(mc.player, entity);
-        mc.player.swing(InteractionHand.MAIN_HAND);
+        triggerGuideTarget = entity;
     }
 
     // Visual-only aim guide: never changes player yaw/pitch and never attacks.
@@ -640,11 +590,19 @@ public class PupsVisualClient implements ClientModInitializer {
     private static LivingEntity findNearestAimTarget(Minecraft mc, double range) {
         LivingEntity best = null;
         double bestDist = range;
+        Vec3 eye = mc.player.getEyePosition();
+        Vec3 look = mc.player.getViewVector(1.0f).normalize();
+        double halfFov = Math.max(1.0, Math.min(180.0, aimFov)) * 0.5;
         for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(range))) {
             if (e == mc.player || isFriend(e) || !e.isAlive() || e.isSpectator() || !(e instanceof Player)) continue;
             if (!mc.player.hasLineOfSight(e)) continue;
             double d = mc.player.distanceTo(e);
             if (d >= bestDist) continue;
+            Vec3 to = e.getBoundingBox().getCenter().subtract(eye);
+            if (to.lengthSqr() < 1.0E-6) continue;
+            double dot = clamp(look.dot(to.normalize()), -1.0, 1.0);
+            double angle = Math.toDegrees(Math.acos(dot));
+            if (angle > halfFov) continue;
             bestDist = d;
             best = e;
         }
@@ -874,8 +832,9 @@ public class PupsVisualClient implements ClientModInitializer {
             aimGuideY = point[1];
         } else {
             // Low-pass interpolation makes the visual cue glide instead of jumping.
-            aimGuideX += (point[0] - aimGuideX) * 0.18f;
-            aimGuideY += (point[1] - aimGuideY) * 0.18f;
+            float markerSmoothing = (float) clamp(0.06 + aimStrength * 0.012, 0.06, 0.30);
+            aimGuideX += (point[0] - aimGuideX) * markerSmoothing;
+            aimGuideY += (point[1] - aimGuideY) * markerSmoothing;
         }
         int x = Math.round(aimGuideX);
         int y = Math.round(aimGuideY);
@@ -1192,7 +1151,7 @@ public class PupsVisualClient implements ClientModInitializer {
             addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(triggerRange)),b->{triggerRange=triggerRange>=6?2:triggerRange+0.5;b.setMessage(Component.literal("Дальность: "+fmt(triggerRange)));}).bounds(x,y,290,20).build()); y+=28;
             addRenderableWidget(Button.builder(Component.literal("Только игроки: "+(triggerPlayersOnly?"ВКЛ":"ВЫКЛ")),b->{triggerPlayersOnly=!triggerPlayersOnly;b.setMessage(Component.literal("Только игроки: "+(triggerPlayersOnly?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build()); y+=28;
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build()); }
-        @Override public void render(GuiGraphics g,int mx,int my,float d){g.fill(0,0,width,height,0xCC101016);g.drawCenteredString(font,"Триггер-бот — атака цели под прицелом",width/2,35,0xFFFFFFFF);super.render(g,mx,my,d);}
+        @Override public void render(GuiGraphics g,int mx,int my,float d){g.fill(0,0,width,height,0xCC101016);g.drawCenteredString(font,"Триггер-индикатор — цель под прицелом",width/2,35,0xFFFFFFFF);super.render(g,mx,my,d);}
         @Override public boolean isPauseScreen(){return false;}
     }
 
@@ -1201,7 +1160,7 @@ public class PupsVisualClient implements ClientModInitializer {
         AimAssistSettings(Screen parent){super(Component.literal("Настройки аим-ассиста"));this.parent=parent;}
         @Override protected void init(){int x=width/2-145,y=65;
             addRenderableWidget(Button.builder(Component.literal("Дальность: "+fmt(aimRange)),b->{aimRange=aimRange>=6?2:aimRange+0.5;b.setMessage(Component.literal("Дальность: "+fmt(aimRange)));}).bounds(x,y,290,20).build());y+=28;
-            addRenderableWidget(Button.builder(Component.literal("Скорость наведения (до 20): "+fmt(aimStrength)),b->{aimStrength=aimStrength>=20?0.5:Math.min(20,aimStrength+1.0);b.setMessage(Component.literal("Скорость наведения (до 20): "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
+            addRenderableWidget(Button.builder(Component.literal("Плавность маркера (до 20): "+fmt(aimStrength)),b->{aimStrength=aimStrength>=20?0.5:Math.min(20,aimStrength+1.0);b.setMessage(Component.literal("Скорость наведения (до 20): "+fmt(aimStrength)));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Угол захвата: "+(int)aimFov+"°"),b->{aimFov=aimFov>=60?15:aimFov+5;b.setMessage(Component.literal("Угол захвата: "+(int)aimFov+"°"));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")),b->{aimOnlyWhileAttacking=!aimOnlyWhileAttacking;b.setMessage(Component.literal("Только при зажатой ЛКМ: "+(aimOnlyWhileAttacking?"ВКЛ":"ВЫКЛ")));}).bounds(x,y,290,20).build());y+=28;
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());}
