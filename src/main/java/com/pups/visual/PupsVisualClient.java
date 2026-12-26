@@ -87,7 +87,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean optimizerParticles = true;
     public static boolean optimizerFoliage = false, optimizerGrass = false, optimizerFlowers = false, optimizerGrowth = false;
     private static boolean optimizerApplied = false;
-    private static net.minecraft.client.ParticleStatus previousParticleStatus = null;
+    private static Object previousParticleStatus = null;
     private static final double PVP_ASSIST_RANGE = 3.0;
     private static final float PVP_ASSIST_SMOOTHING = 0.68f;
     private static final float AIM_DEADZONE = 0.12f;
@@ -601,16 +601,35 @@ public class PupsVisualClient implements ClientModInitializer {
         }
     }
 
+    // Resolve the particle enum from the actual game version instead of naming
+    // ParticleStatus directly (its package/type differs between mappings/versions).
+    private static Object findParticleStatus(Minecraft mc, String name) {
+        Object current = mc.options.particles().get();
+        if (current == null || !current.getClass().isEnum()) return null;
+
+        for (Object value : current.getClass().getEnumConstants()) {
+            if (((Enum<?>) value).name().equals(name)) return value;
+        }
+        return null;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void setParticleStatus(Minecraft mc, Object value) {
+        if (value != null) {
+            ((net.minecraft.client.OptionInstance) mc.options.particles()).set(value);
+        }
+    }
+
     private static void applyOptimizer(boolean enabled) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.options == null) return;
         if (enabled) {
             if (!optimizerApplied) previousParticleStatus = mc.options.particles().get();
-            if (optimizerParticles) mc.options.particles().set(net.minecraft.client.ParticleStatus.MINIMAL);
-            else if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
+            if (optimizerParticles) setParticleStatus(mc, findParticleStatus(mc, "MINIMAL"));
+            else if (previousParticleStatus != null) setParticleStatus(mc, previousParticleStatus);
             optimizerApplied = true;
         } else if (optimizerApplied) {
-            if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
+            if (previousParticleStatus != null) setParticleStatus(mc, previousParticleStatus);
             optimizerApplied = false;
         }
     }
