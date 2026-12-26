@@ -645,7 +645,7 @@ public class PupsVisualClient implements ClientModInitializer {
         private Player sessionPlayer;
         private Vec3 freezePosition = Vec3.ZERO;
         private Vec3 savedVelocity = Vec3.ZERO;
-        private float savedFallDistance;
+        private double savedFallDistance;
         private long frozenAt;
         private boolean frozen;
         private boolean releasing;
@@ -708,7 +708,7 @@ public class PupsVisualClient implements ClientModInitializer {
             sessionPlayer = null;
             freezePosition = Vec3.ZERO;
             savedVelocity = Vec3.ZERO;
-            savedFallDistance = 0.0f;
+            savedFallDistance = 0.0;
             frozenAt = 0L;
             frozen = false;
             releasing = false;
