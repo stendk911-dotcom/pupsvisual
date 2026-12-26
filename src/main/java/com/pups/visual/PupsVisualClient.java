@@ -79,7 +79,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double aimFov = 32.0;
     public static boolean aimOnlyWhileAttacking = true;
     public static boolean triggerPlayersOnly = true;
-    public static boolean hudFps = true, hudTime = true, hudCoords = true;
+    public static boolean hudFps = true, hudTime = true, hudCoords = true;\n    public static boolean hudSpeed = true, hudDirection = true;
     public static boolean espPlayers = true, espMobs = true;
     public static int visualColor = 0xFF55FFFF;
 
@@ -103,6 +103,8 @@ public class PupsVisualClient implements ClientModInitializer {
     private static final Map<String, Boolean> bindState = new HashMap<>();
     private static final Map<String, Integer> itemBinds = new HashMap<>();
     private static final Map<String, Boolean> itemBindState = new HashMap<>();
+    private static final Map<String, Integer> serverBinds = new HashMap<>();
+    private static final Map<String, Boolean> serverBindState = new HashMap<>();
     private static boolean xWasDown = false;
     private static boolean airStuckApplied = false;
     private static boolean previousNoGravity = false;
@@ -171,7 +173,15 @@ public class PupsVisualClient implements ClientModInitializer {
                 itemBindState.put(e.getKey(), pressed);
             }
 
-            updateMaceSelection(client);
+            // Automatic mace switching is disabled in this safe build.
+            for (Map.Entry<String, Integer> e : serverBinds.entrySet()) {
+                boolean pressed = client.screen == null && isBindPressed(e.getValue());
+                boolean was = serverBindState.getOrDefault(e.getKey(), false);
+                if (pressed && !was && client.getConnection() != null) {
+                    client.getConnection().sendCommand(e.getKey());
+                }
+                serverBindState.put(e.getKey(), pressed);
+            }
             if (ON[3]) {
                 if (client.options != null) client.options.gamma().set(gammaValue);
             }
@@ -204,17 +214,16 @@ public class PupsVisualClient implements ClientModInitializer {
                     if (entity instanceof Player) cachedEntityPlayers++; else cachedEntityMobs++;
                 }
             }
-            if (ON[11]) {
-                if (kaRotation == 3) {
-                    target = client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity living && isManualAuraTarget(client, living) ? living : null;
-                } else {
+            target = null;
+            if (client.screen == null) {
+                if (ON[11]) {
                     target = findTarget(client);
+                    if (target != null) attackTarget(client, target);
                 }
-                if (target != null) attackTarget(client, target);
-            } else target = null;
-
-            if (ON[14] && !ON[11]) runTriggerBot(client);
-            if (ON[15] && !ON[11]) runAimAssist(client);
+                if (ON[14]) runTriggerBot(client);
+                if (ON[15]) runAimAssist(client);
+                if (ON[16]) updateMaceSelection(client);
+            }
 
             if (ON[12]) {
                 if (!airStuckApplied) {
@@ -263,6 +272,19 @@ public class PupsVisualClient implements ClientModInitializer {
                 if (hudCoords) { g.drawString(mc.font, String.format(Locale.ROOT, "Координаты: %.1f %.1f %.1f",
                     mc.player.getX(), mc.player.getY(), mc.player.getZ()), 6, hy, 0xFFFFFFFF, true); hy += 11; }
             }
+            if (ON[0]) {
+                if (hudSpeed) {
+                    Vec3 velocity = mc.player.getDeltaMovement();
+                    double speed = Math.hypot(velocity.x, velocity.z) * 20.0;
+                    g.drawString(mc.font, String.format(Locale.ROOT, "Скорость: %.2f б/с", speed), 6, hy, visualColor, true);
+                    hy += 11;
+                }
+                if (hudDirection) {
+                    String[] dirs = {"Юг", "Запад", "Север", "Восток"};
+                    int dir = Math.floorMod((int)Math.floor(mc.player.getYRot() / 90.0 + 0.5), 4);
+                    g.drawString(mc.font, "Направление: " + dirs[dir], 6, hy, 0xFFFFFFFF, true);
+                }
+            }
             if (ON[4]) g.drawString(mc.font, "XP рядом: " + nearbyOrbCount, 6, h - 10, 0xFF55DDAA, true);
             if (ON[9]) drawCross(g, w, h);
             if (ON[10]) drawSwing(g, mc, w, h);
@@ -290,6 +312,23 @@ public class PupsVisualClient implements ClientModInitializer {
                 else if (args[1].equalsIgnoreCase("remove") || args[1].equalsIgnoreCase("del")) { FRIENDS.remove(name); saveFriends(); msg("Друг удалён: " + args[2]); }
                 else msg("Использование: .friend add/remove <ник>");
             } else msg("Использование: .friend add/remove <ник> или .friend list");
+            return false;
+        }
+        if (message.equals(".serverbind") || message.startsWith(".serverbind ")) {
+            String[] parts = message.trim().split("\\s+", 4);
+            if (parts.length == 2 && parts[1].equalsIgnoreCase("list")) {
+                msg("Серверные бинды: " + serverBinds);
+            } else if (parts.length == 2 && parts[1].equalsIgnoreCase("clear")) {
+                serverBinds.clear(); serverBindState.clear(); msg("Серверные бинды удалены");
+            } else if (parts.length == 3 && parts[1].equalsIgnoreCase("remove")) {
+                String cmd = parts[2].replaceFirst("^/", "");
+                serverBinds.remove(cmd); serverBindState.remove(cmd); msg("Бинд удалён");
+            } else if (parts.length == 4 && parts[1].equalsIgnoreCase("add")) {
+                int key = keyCodeFromName(parts[2]);
+                String cmd = parts[3].replaceFirst("^/", "").trim();
+                if (key == GLFW.GLFW_KEY_UNKNOWN || cmd.isEmpty()) msg("Неверная клавиша или команда");
+                else { serverBinds.put(cmd, key); serverBindState.put(cmd, false); msg("Бинд: " + parts[2] + " → /" + cmd); }
+            } else msg(".serverbind add <клавиша> <команда> | list | remove <команда> | clear");
             return false;
         }
         if (message.startsWith(".bind")) {
@@ -574,6 +613,8 @@ public class PupsVisualClient implements ClientModInitializer {
         if (triggerPlayersOnly && !(entity instanceof Player)) return;
         if (!mc.player.hasLineOfSight(entity)) return;
         if (mc.player.getAttackStrengthScale(0.5f) < 1.0f) return;
+        if (lastAuraAttackTick == mc.player.tickCount) return;
+        lastAuraAttackTick = mc.player.tickCount;
         mc.gameMode.attack(mc.player, entity);
         mc.player.swing(InteractionHand.MAIN_HAND);
     }
@@ -1072,7 +1113,7 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override protected void init() {
             int x=width/2-145, y=55;
             switch (module) {
-                case 0 -> { addToggle(x,y,"Показывать ФПС",()->hudFps,v->hudFps=v); y+=25; addToggle(x,y,"Показывать время",()->hudTime,v->hudTime=v); y+=25; addToggle(x,y,"Показывать координаты",()->hudCoords,v->hudCoords=v); }
+                case 0 -> { addToggle(x,y,"Показывать ФПС",()->hudFps,v->hudFps=v); y+=25; addToggle(x,y,"Показывать время",()->hudTime,v->hudTime=v); y+=25; addToggle(x,y,"Показывать координаты",()->hudCoords,v->hudCoords=v); y+=25; addToggle(x,y,"Скорость",()->hudSpeed,v->hudSpeed=v); y+=25; addToggle(x,y,"Направление",()->hudDirection,v->hudDirection=v); }
                 case 1 -> addCycle(x,y,"Цвет водяного знака",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();});
                 case 2 -> addCycle(x,y,"Цвет списка модулей",()->colName(),()->{chColor=(chColor+1)%5;visualColor=crossColor();});
                 case 3 -> addCycle(x,y,"Яркость",()->fmt(gammaValue),()->gammaValue=gammaValue>=200?50:gammaValue+25);
