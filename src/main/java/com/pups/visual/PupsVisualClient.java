@@ -18,6 +18,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemUseAnimation;
@@ -43,13 +44,13 @@ public class PupsVisualClient implements ClientModInitializer {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
         "Анимация удара", "Килл-аура", "Аир-стак", "Помощник сервера",
-        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap"
+        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true, false, false, false, false, false, false, false, false
+        true, false, false, true, false, false, false, false, false, false, false, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -68,6 +69,8 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean tagsEnabled = false;
     public static boolean autoSwapEnabled = false;
     private static String lastHeldCategory = "";
+    public static int autoSwapMode = 0; // 0 same category, 1 swords, 2 totem, 3 pearls, 4 shield, 5 talisman/sphere, 6 any
+    private static Player airStuckPlayer = null;
     public static boolean autoMace = false;
     public static boolean maxMaceDamage = false;
     private static int previousMaceSlot = -1;
@@ -129,7 +132,7 @@ public class PupsVisualClient implements ClientModInitializer {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
         "Swing Animation", "KillAura", "Air Stuck", "Server Helper",
-        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap"
+        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows"
     };
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
@@ -165,8 +168,12 @@ public class PupsVisualClient implements ClientModInitializer {
                 if (client.screen == null) client.setScreen(new Menu());
             }
             if (client.player == null || client.level == null) {
+                if (airStuckApplied && airStuckPlayer != null) {
+                    airStuckPlayer.setNoGravity(previousNoGravity);
+                    airStuckApplied = false;
+                    airStuckPlayer = null;
+                }
                 lockedPvPTarget = null;
-                airStuckApplied = false;
                 return;
             }
 
@@ -179,7 +186,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 bindState.put(e.getKey(), pressed);
             }
             for (Map.Entry<String, Integer> e : itemBinds.entrySet()) {
-                boolean pressed = isBindPressed(e.getValue());
+                boolean pressed = client.screen == null && isBindPressed(e.getValue());
                 boolean was = itemBindState.getOrDefault(e.getKey(), false);
                 if (pressed) {
                     if (!was) useItemByName(e.getKey());
@@ -251,16 +258,19 @@ public class PupsVisualClient implements ClientModInitializer {
             }
 
             if (ON[12]) {
-                if (!airStuckApplied) {
+                if (!airStuckApplied || airStuckPlayer != client.player) {
+                    if (airStuckApplied && airStuckPlayer != null) airStuckPlayer.setNoGravity(previousNoGravity);
                     previousNoGravity = client.player.isNoGravity();
+                    airStuckPlayer = client.player;
                     airStuckApplied = true;
                 }
                 client.player.setDeltaMovement(Vec3.ZERO);
                 client.player.setNoGravity(true);
                 client.player.fallDistance = 0.0f;
             } else if (airStuckApplied) {
-                client.player.setNoGravity(previousNoGravity);
+                if (airStuckPlayer != null) airStuckPlayer.setNoGravity(previousNoGravity);
                 airStuckApplied = false;
+                airStuckPlayer = null;
             }
         });
 
@@ -316,6 +326,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[17]) drawKeystrokes(g, mc, w, h);
             if (ON[18]) drawEntityCounter(g, mc, w);
             if (ON[20] && tagsEnabled) drawPlayerTags(g, mc, w, h);
+            if (ON[22]) drawArrows(g, mc, w, h);
             if (ON[7]) drawRadar(g, mc, w, h);
             if (ON[6]) drawTracers(g, mc, w, h);
             if (ON[5]) drawEsp(g, mc, w, h);
@@ -479,6 +490,7 @@ public class PupsVisualClient implements ClientModInitializer {
         else if (name.equals("entitycounter")) flip(18);
         else if (name.equals("tags")) { tagsEnabled = !tagsEnabled; ON[20] = tagsEnabled; }
         else if (name.equals("autoswap")) { autoSwapEnabled = !autoSwapEnabled; ON[21] = autoSwapEnabled; }
+        else if (name.equals("arrows") || name.equals("стрелки")) flip(22);
     }
         private static void selectSlot(Player p, int i) {
         try {
@@ -528,6 +540,21 @@ public class PupsVisualClient implements ClientModInitializer {
         return stack.getItem().toString();
     }
 
+    private static boolean autoSwapMatches(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        String id = stack.getItem().toString().toLowerCase(Locale.ROOT);
+        String name = stack.getHoverName().getString().toLowerCase(Locale.ROOT);
+        return switch (autoSwapMode) {
+            case 1 -> id.contains("sword") || name.contains("меч");
+            case 2 -> id.contains("totem") || name.contains("тотем");
+            case 3 -> id.contains("ender_pearl") || name.contains("жемчуг");
+            case 4 -> id.contains("shield") || name.contains("щит");
+            case 5 -> name.contains("талисман") || name.contains("сфер");
+            case 6 -> true;
+            default -> itemCategory(stack).equals(lastHeldCategory);
+        };
+    }
+
     private static void updateAutoSwap(Minecraft mc) {
         if (mc.player == null || mc.gameMode == null) return;
         int selected = mc.player.getInventory().getSelectedSlot();
@@ -536,10 +563,10 @@ public class PupsVisualClient implements ClientModInitializer {
             lastHeldCategory = itemCategory(held);
             return;
         }
-        if (lastHeldCategory.isEmpty()) return;
+        if (lastHeldCategory.isEmpty() && autoSwapMode == 0) return;
         for (int slot = 9; slot < 36; slot++) {
             ItemStack candidate = mc.player.getInventory().getItem(slot);
-            if (!candidate.isEmpty() && itemCategory(candidate).equals(lastHeldCategory)) {
+            if (autoSwapMatches(candidate)) {
                 mc.gameMode.handleInventoryMouseClick(mc.player.inventoryMenu.containerId,
                         slot, selected, net.minecraft.world.inventory.ClickType.SWAP, mc.player);
                 lastHeldCategory = "";
@@ -548,38 +575,46 @@ public class PupsVisualClient implements ClientModInitializer {
         }
     }
 
-    private static String compactStack(ItemStack stack) {
-        return stack == null || stack.isEmpty() ? "—" : stack.getHoverName().getString();
-    }
-
     private static void drawPlayerTags(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null || mc.level == null) return;
-        int renderedTags = 0;
+        int rendered = 0;
         for (Player p : mc.level.players()) {
-            if (renderedTags >= 12) break;
+            if (rendered >= 12) break;
             if (p == mc.player || !p.isAlive() || mc.player.distanceTo(p) > espRange) continue;
             int[] pos = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() + 0.35, p.getZ(), w, h);
             if (pos == null || pos[0] < 0 || pos[0] >= w || pos[1] < 0 || pos[1] >= h) continue;
+            int center = pos[0];
             String nick = p.getDisplayName().getString();
-            String armor = "Броня: ";
-            // Armor occupies inventory slots 36-39 in the vanilla player container.
-            for (int armorSlot = 36; armorSlot <= 39; armorSlot++) {
-                ItemStack piece = p.getInventory().getItem(armorSlot);
-                if (!piece.isEmpty()) armor += piece.getHoverName().getString() + " ";
+            int nickWidth = mc.font.width(nick);
+            int y = Math.max(4, pos[1] - 34);
+            // Compact translucent nameplate; server-provided display name retains donor prefix/rank.
+            g.fill(center - nickWidth / 2 - 5, y - 2, center + nickWidth / 2 + 5, y + 10, 0xB9101018);
+            g.fill(center - nickWidth / 2 - 5, y - 2, center + nickWidth / 2 + 5, y - 1, isFriend(p) ? 0xFF55FF88 : 0xFFB65CFF);
+            g.drawCenteredString(mc.font, nick, center, y, isFriend(p) ? 0xFF65FF9A : 0xFFFFFFFF);
+            int iconY = y + 13;
+            ItemStack[] armor = {
+                p.getItemBySlot(EquipmentSlot.HEAD), p.getItemBySlot(EquipmentSlot.CHEST),
+                p.getItemBySlot(EquipmentSlot.LEGS), p.getItemBySlot(EquipmentSlot.FEET)
+            };
+            int count = 0;
+            for (ItemStack stack : armor) if (!stack.isEmpty()) count++;
+            ItemStack main = p.getMainHandItem();
+            ItemStack off = p.getOffhandItem();
+            int extra = (!main.isEmpty() ? 1 : 0) + (!off.isEmpty() ? 1 : 0);
+            int total = count + extra;
+            if (total > 0) {
+                int left = center - total * 9;
+                g.fill(left - 3, iconY - 2, left + total * 18 - 1, iconY + 17, 0x990B0D12);
+                int ix = left;
+                for (ItemStack stack : armor) {
+                    if (stack.isEmpty()) continue;
+                    g.renderItem(stack, ix, iconY);
+                    ix += 18;
+                }
+                if (!main.isEmpty()) { g.renderItem(main, ix, iconY); ix += 18; }
+                if (!off.isEmpty()) g.renderItem(off, ix, iconY);
             }
-            if (armor.equals("Броня: ")) armor += "нет";
-            String weapon = "Меч: " + compactStack(p.getMainHandItem());
-            String offhand = "Талисман/сфера: " + compactStack(p.getOffhandItem());
-            String[] rows = {nick, armor, weapon, offhand};
-            int y = pos[1] - rows.length * 10;
-            for (String row : rows) {
-                int tw = mc.font.width(row);
-                int x = pos[0] - tw / 2;
-                g.fill(x - 3, y - 1, x + tw + 3, y + 9, 0xAA101018);
-                g.drawString(mc.font, row, x, y, isFriend(p) ? 0xFF55FF88 : 0xFFFFFFFF, true);
-                y += 10;
-            }
-            renderedTags++;
+            rendered++;
         }
     }
 
@@ -849,22 +884,30 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private static void drawSwing(GuiGraphics g, Minecraft mc, int w, int h) {
-        if (mc.player == null) return;
-        if (!mc.player.swinging) return;
-        int cx = w / 2;
-        int cy = h / 2;
-        int radius = Math.max(8, (int) (swingSize * 0.62f));
-        for (int a = -24; a <= 24; a += 6) {
-            double rad = Math.toRadians(a - 90);
-            int x = cx + (int) (Math.cos(rad) * radius);
-            int y = cy + (int) (Math.sin(rad) * radius);
-            g.fill(x, y, x + 1, y + 1, (visualColor & 0x00FFFFFF) | 0x99000000);
+        if (mc.player == null || !mc.player.swinging) return;
+        int cx = w / 2, cy = h / 2;
+        float progress = mc.player.getAttackAnim(0.0f);
+        double phase = (1.0 - progress) * 0.75;
+        int radius = Math.max(22, swingSize * 2);
+        int color = (visualColor & 0x00FFFFFF) | 0xD9000000;
+        int previousX = 0, previousY = 0;
+        boolean first = true;
+        for (int i=0;i<=24;i++) {
+            double a = Math.toRadians(-145 + i * 7.5 + phase * 70.0);
+            int x = cx + (int)(Math.cos(a)*radius);
+            int y = cy + (int)(Math.sin(a)*radius);
+            if (!first) {
+                drawLine(g, previousX, previousY, x, y, color);
+                drawLine(g, previousX+1, previousY+1, x+1, y+1, (color & 0x00FFFFFF) | 0x88000000);
+            }
+            previousX=x; previousY=y; first=false;
         }
     }
 
     private static void drawLine(GuiGraphics g, int x1, int y1, int x2, int y2, int col) {
-        for (int i = 0; i <= 10; i++) {
-            float t = i / 10.0f;
+        int steps = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
+        for (int i = 0; i <= steps; i++) {
+            float t = i / (float) steps;
             int x = (int) (x1 + (x2 - x1) * t);
             int y = (int) (y1 + (y2 - y1) * t);
             g.fill(x, y, x + 1, y + 1, col);
@@ -901,13 +944,39 @@ public class PupsVisualClient implements ClientModInitializer {
         }
     }
 
+    private static void drawArrows(GuiGraphics g, Minecraft mc, int w, int h) {
+        if (mc.player == null || mc.level == null) return;
+        int cx=w/2, cy=h/2;
+        for (Player p : mc.level.players()) {
+            if (p==mc.player || !p.isAlive()) continue;
+            int[] point=screenPos(mc,p.getX(),p.getY()+p.getBbHeight()*0.55,p.getZ(),w,h);
+            if (point!=null && point[0]>=12 && point[0]<w-12 && point[1]>=12 && point[1]<h-12) continue;
+            Vec3 delta=new Vec3(p.getX()-mc.player.getX(),p.getY()+p.getBbHeight()*0.5-mc.player.getEyeY(),p.getZ()-mc.player.getZ());
+            Vec3 look=mc.player.getViewVector(1.0f);
+            double forward=delta.dot(look);
+            double side=look.cross(new Vec3(0,1,0)).dot(delta);
+            double angle=Math.atan2(side,forward);
+            int radius=Math.max(34,Math.min(w,h)/2-28);
+            int x=cx+(int)(Math.sin(angle)*radius), y=cy-(int)(Math.cos(angle)*radius);
+            int color=isFriend(p)?0xFF55FF88:0xFFFF5555;
+            double a=angle;
+            int tipX=x+(int)(Math.sin(a)*7), tipY=y-(int)(Math.cos(a)*7);
+            int leftX=x+(int)(Math.sin(a+2.55)*7), leftY=y-(int)(Math.cos(a+2.55)*7);
+            int rightX=x+(int)(Math.sin(a-2.55)*7), rightY=y-(int)(Math.cos(a-2.55)*7);
+            drawLine(g,tipX,tipY,leftX,leftY,color); drawLine(g,tipX,tipY,rightX,rightY,color);
+            drawLine(g,leftX,leftY,rightX,rightY,color);
+        }
+    }
+
     private static void drawRadar(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null) return;
         if (mc.level == null) return;
         int rx = 68;
         int ry = h - 68;
         int r = 52;
-        g.fill(rx - r, ry - r, rx + r, ry + r, 0x99101722);
+        g.fill(rx - r - 5, ry - r - 18, rx + r + 5, ry + r + 5, 0xAA0B1019);
+        g.drawCenteredString(mc.font, "РАДАР  " + (int)radarRange + "м", rx, ry - r - 14, 0xFFE5EAF5);
+        for (int yy=-r; yy<=r; yy++) for (int xx=-r; xx<=r; xx++) if (xx*xx+yy*yy<=r*r) g.fill(rx+xx,ry+yy,rx+xx+1,ry+yy+1,0x99101722);
         for (int ring : new int[]{17, 34, 52}) {
             for (int a = 0; a < 360; a += 3) {
                 double rad = Math.toRadians(a);
@@ -918,9 +987,10 @@ public class PupsVisualClient implements ClientModInitializer {
         }
         g.fill(rx - 1, ry - r, rx + 1, ry + r, 0x44FFFFFF);
         g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
+        g.drawCenteredString(mc.font, "N", rx, ry-r-8, 0xFFFFFFFF);
         g.fill(rx - 2, ry - 2, rx + 2, ry + 2, 0xFF65B8FF);
         for (Player p : mc.level.players()) {
-            if (p != mc.player) drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, 0xFFFF5555, 2);
+            if (p != mc.player) drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, isFriend(p) ? 0xFF55FF88 : 0xFFFF5555, 2);
         }
         for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(radarRange))) {
             if (e instanceof Player) continue;
@@ -1009,13 +1079,22 @@ public class PupsVisualClient implements ClientModInitializer {
             aimGuideX += (point[0] - aimGuideX) * markerSmoothing;
             aimGuideY += (point[1] - aimGuideY) * markerSmoothing;
         }
-        int x = Math.round(aimGuideX);
-        int y = Math.round(aimGuideY);
-        int color = 0xCC55FFFF;
-        g.fill(x - 5, y - 1, x - 2, y + 1, color);
-        g.fill(x + 2, y - 1, x + 5, y + 1, color);
-        g.fill(x - 1, y - 5, x + 1, y - 2, color);
-        g.fill(x - 1, y + 2, x + 1, y + 5, color);
+        drawTargetBrackets(g, mc, aimGuideTarget, w, h, 0xEFFFFFFF);
+    }
+
+    private static void drawTargetBrackets(GuiGraphics g, Minecraft mc, LivingEntity entity, int w, int h, int color) {
+        int[] top = screenPos(mc, entity.getX(), entity.getY() + entity.getBbHeight() + 0.12, entity.getZ(), w, h);
+        int[] bottom = screenPos(mc, entity.getX(), entity.getY() + 0.05, entity.getZ(), w, h);
+        if (top == null || bottom == null) return;
+        int height = Math.max(12, Math.abs(bottom[1] - top[1]));
+        int width = Math.max(10, (int)(height * 0.42));
+        int x1 = top[0] - width/2, x2 = top[0] + width/2;
+        int y1 = Math.min(top[1], bottom[1]), y2 = Math.max(top[1], bottom[1]);
+        int c = Math.max(5, Math.min(14, width/3));
+        drawLine(g,x1,y1,x1+c,y1,color); drawLine(g,x1,y1,x1,y1+c,color);
+        drawLine(g,x2-c,y1,x2,y1,color); drawLine(g,x2,y1,x2,y1+c,color);
+        drawLine(g,x1,y2-c,x1,y2,color); drawLine(g,x1,y2,x1+c,y2,color);
+        drawLine(g,x2,y2-c,x2,y2,color); drawLine(g,x2-c,y2,x2,y2,color);
     }
 
     private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
@@ -1027,6 +1106,8 @@ public class PupsVisualClient implements ClientModInitializer {
         int tx = w - 160;
         int ty = h - 64;
         g.fill(tx, ty, tx + 150, ty + 50, 0xCC15151A);
+        g.fill(tx, ty, tx + 150, ty + 1, 0xFFB65CFF);
+        g.fill(tx, ty + 49, tx + 150, ty + 50, 0xFFB65CFF);
         g.fill(tx, ty, tx + 3, ty + 50, 0xFFFF5555);
         g.drawString(mc.font, target.getName().getString(), tx + 8, ty + 6, 0xFFFFFFFF, true);
         g.drawString(mc.font, String.format(Locale.ROOT, "Здоровье: %.1f Дистанция: %.1fм", target.getHealth(), dist), tx + 8, ty + 18, 0xFFAAAAAA, true);
@@ -1069,7 +1150,7 @@ public class PupsVisualClient implements ClientModInitializer {
         private static final int[][] GROUPS = {
             {11, 14, 15, 16},            // Combat
             {12},                         // Movement
-            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21}, // Visuals
+            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21, 22}, // Visuals
             {3, 4, 19},                   // Player
             {13}                          // Miscellaneous
         };
@@ -1087,7 +1168,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 6 -> "tracers"; case 7 -> "radar"; case 8 -> "targethud";
                 case 9 -> "crosshair"; case 10 -> "swinganim"; case 11 -> "attackaura";
                 case 12 -> "airstuck"; case 13 -> "serverhelper"; case 14 -> "triggerbot";
-                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; default -> "";
+                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; case 22 -> "arrows"; default -> "";
             };
         }
 
@@ -1265,7 +1346,8 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 13 -> addCycle(x,y,"Помощник сервера",()->"бинды предметов",()->{});
                 case 20 -> { addToggle(x,y,"Показывать Tags",()->tagsEnabled,v->{tagsEnabled=v;ON[20]=v;}); y+=25;
                     addCycle(x,y,"Дальность Tags",()->fmt(espRange),()->espRange=espRange>=120?20:espRange+20); }
-                case 21 -> addToggle(x,y,"Auto Swap",()->autoSwapEnabled,v->{autoSwapEnabled=v;ON[21]=v;});
+                case 21 -> { addToggle(x,y,"Auto Swap",()->autoSwapEnabled,v->{autoSwapEnabled=v;ON[21]=v;}); y+=25;
+                    addCycle(x,y,"Что пополнять",()->autoSwapModeName(),()->autoSwapMode=(autoSwapMode+1)%7); }
                 default -> addCycle(x,y,"Нет дополнительных параметров",()->"—",()->{});
             }
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,height-45,290,20).build());
@@ -1341,13 +1423,12 @@ public class PupsVisualClient implements ClientModInitializer {
             int x = width / 2 - 165, y = 55;
             for (String item : SERVER_ITEMS) {
                 Integer code = itemBinds.get(item);
-                String label = code == null ? "нет" : keyLabel(code);
+                String label = waitingServerBindName != null && waitingServerBindName.equals(item) ? "НАЖМИ КЛАВИШУ..." : code == null ? "нет" : keyLabel(code);
                 addRenderableWidget(Button.builder(Component.literal(item + " — " + label), b -> {
                     waitingBindIndex = -1;
                     waitingItemBindName = null;
                     waitingServerBindName = item;
-                    Minecraft.getInstance().setScreen(parent);
-                    if (parent instanceof Menu menu) menu.refreshMenuWidgets();
+                    b.setMessage(Component.literal(item + " — НАЖМИ КЛАВИШУ..."));
                     msg("Нажми клавишу/кнопку мыши для " + item + ". ESC отменяет.");
                 }).bounds(x, y, 250, 20).build());
                 addRenderableWidget(Button.builder(Component.literal("×"), b -> {
@@ -1371,11 +1452,24 @@ public class PupsVisualClient implements ClientModInitializer {
         }
 
         @Override public boolean keyPressed(KeyEvent event) {
-            if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
-                Minecraft.getInstance().setScreen(parent);
-                return true;
+            if (waitingServerBindName != null) {
+                if (event.key() == GLFW.GLFW_KEY_ESCAPE) { waitingServerBindName = null; return true; }
+                if (event.key() != GLFW.GLFW_KEY_UNKNOWN) {
+                    String item = waitingServerBindName; waitingServerBindName = null;
+                    itemBinds.put(item, event.key()); itemBindState.put(item, false);
+                    rebuildWidgets(); msg("Бинд " + item + ": " + keyLabel(event.key())); return true;
+                }
             }
+            if (event.key() == GLFW.GLFW_KEY_ESCAPE) { Minecraft.getInstance().setScreen(parent); return true; }
             return super.keyPressed(event);
+        }
+        @Override public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
+            if (waitingServerBindName != null) {
+                String item = waitingServerBindName; waitingServerBindName = null;
+                int code = 1000 + event.button(); itemBinds.put(item, code); itemBindState.put(item, false);
+                rebuildWidgets(); msg("Бинд " + item + ": MOUSE " + (event.button()+1)); return true;
+            }
+            return super.mouseClicked(event, doubleClick);
         }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
             g.fill(0, 0, width, height, 0xCC101016);
@@ -1480,6 +1574,7 @@ public class PupsVisualClient implements ClientModInitializer {
         @Override public boolean isPauseScreen() { return false; }
     }
 
+    private static String autoSwapModeName() { return switch(autoSwapMode) { case 1 -> "Мечи"; case 2 -> "Тотемы"; case 3 -> "Эндер-жемчуг"; case 4 -> "Щиты"; case 5 -> "Талисманы/сферы"; case 6 -> "Любой предмет"; default -> "Тот же тип предмета"; }; }
     private static String fmt(double v) { return String.format(Locale.ROOT, "%.1f", v); }
     private static String tgtName() { return kaTarget == 0 ? "Все" : kaTarget == 1 ? "Игроки" : "Мобы"; }
     private static String colName() { return switch(chColor) { case 1 -> "Зелёный"; case 2 -> "Красный"; case 3 -> "Белый"; case 4 -> "Жёлтый"; default -> "Голубой"; }; }
