@@ -96,6 +96,9 @@ public class PupsVisualClient implements ClientModInitializer {
         return e instanceof Player player && FRIENDS.contains(player.getName().getString().toLowerCase(Locale.ROOT));
     }
     private static LivingEntity target = null;
+    private static LivingEntity aimGuideTarget = null;
+    private static float aimGuideX = -1.0f, aimGuideY = -1.0f;
+    private static boolean aimGuideVisible = false;
     private static int lastAuraAttackTick = Integer.MIN_VALUE;
     private static KeyMapping guiKey;
     private static KeyMapping menuKey;
@@ -219,9 +222,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (client.screen == null) {
                 if (ON[11]) {
                     target = findTarget(client);
-                    if (target != null) attackTarget(client, target);
                 }
-                if (ON[14]) runTriggerBot(client);
                 if (ON[15]) runAimAssist(client);
                 if (ON[16]) updateMaceSelection(client);
             }
@@ -295,10 +296,11 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[6]) drawTracers(g, mc, w, h);
             if (ON[5]) drawEsp(g, mc, w, h);
             if (ON[8]) drawTargetHud(g, mc, w, h);
+            if (ON[15]) drawAimGuide(g, mc, w, h);
             if (ON[11]) g.drawString(mc.font, "Килл-аура: ВКЛ", 6, h - 34, 0xFF55FF55, true);
             if (ON[12]) g.drawString(mc.font, "Аир-стак [X]: ВКЛ", 6, h - 22, 0xFFFF55FF, true);
             if (ON[14]) g.drawString(mc.font, "Триггер-бот: ВКЛ", 6, h - 46, 0xFFFFAA55, true);
-            if (ON[15]) g.drawString(mc.font, "Аим-ассист: ВКЛ", 6, h - 58, 0xFF55FFFF, true);
+            if (ON[15]) g.drawString(mc.font, "Аим-подсказка: ВКЛ", 6, h - 58, 0xFF55FFFF, true);
         });
     }
 
@@ -625,44 +627,24 @@ public class PupsVisualClient implements ClientModInitializer {
         mc.player.swing(InteractionHand.MAIN_HAND);
     }
 
+    // Visual-only aim guide: never changes player yaw/pitch and never attacks.
     private static void runAimAssist(Minecraft mc) {
+        aimGuideTarget = null;
+        aimGuideVisible = false;
         if (mc.player == null || mc.level == null) return;
         if (aimOnlyWhileAttacking && GLFW.glfwGetMouseButton(GLFW.glfwGetCurrentContext(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) return;
-        LivingEntity t = findNearestAimTarget(mc, aimRange);
-        if (t == null) return;
-
-        double dx = t.getX() - mc.player.getX();
-        double dy = t.getEyeY() - mc.player.getEyeY();
-        double dz = t.getZ() - mc.player.getZ();
-        double dxz = Math.sqrt(dx * dx + dz * dz);
-        float desiredYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float desiredPitch = (float) (-Math.toDegrees(Math.atan2(dy, dxz)));
-
-        float yawDelta = wrap(desiredYaw - mc.player.getYRot());
-        float pitchDelta = desiredPitch - mc.player.getXRot();
-        // Gentle proportional correction: the camera keeps its own movement instead of snapping to a target.
-        float speed = (float) clamp(aimStrength, 0.5, 20.0);
-        float factor = 0.025f + speed * 0.012f;
-        float maxStep = 0.25f + speed * 0.18f;
-        mc.player.setYRot(mc.player.getYRot() + clamp(yawDelta * factor, -maxStep, maxStep));
-        mc.player.setXRot(mc.player.getXRot() + clamp(pitchDelta * factor, -maxStep, maxStep));
+        aimGuideTarget = findNearestAimTarget(mc, aimRange);
+        aimGuideVisible = aimGuideTarget != null;
     }
 
     private static LivingEntity findNearestAimTarget(Minecraft mc, double range) {
         LivingEntity best = null;
         double bestDist = range;
-        Vec3 look = mc.player.getViewVector(1.0f).normalize();
-        Vec3 eye = mc.player.getEyePosition();
-        double halfFov = aimFov / 2.0;
         for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, mc.player.getBoundingBox().inflate(range))) {
             if (e == mc.player || isFriend(e) || !e.isAlive() || e.isSpectator() || !(e instanceof Player)) continue;
             if (!mc.player.hasLineOfSight(e)) continue;
             double d = mc.player.distanceTo(e);
             if (d >= bestDist) continue;
-            Vec3 to = e.getEyePosition().subtract(eye).normalize();
-            double dot = clamp(look.dot(to), -1.0, 1.0);
-            double angle = Math.toDegrees(Math.acos(dot));
-            if (angle > halfFov) continue;
             bestDist = d;
             best = e;
         }
@@ -871,6 +853,37 @@ public class PupsVisualClient implements ClientModInitializer {
         int x = width - mc.font.width(label) - 8;
         g.fill(x - 4, 25, width - 4, 39, 0xAA151B26);
         g.drawString(mc.font, label, x, 28, 0xFFFFFFFF, true);
+    }
+
+    private static void drawAimGuide(GuiGraphics g, Minecraft mc, int w, int h) {
+        if (!aimGuideVisible || aimGuideTarget == null || !aimGuideTarget.isAlive()) {
+            aimGuideX = -1.0f;
+            aimGuideY = -1.0f;
+            return;
+        }
+        int[] point = screenPos(mc, aimGuideTarget.getX(),
+                aimGuideTarget.getY() + aimGuideTarget.getBbHeight() * 0.62,
+                aimGuideTarget.getZ(), w, h);
+        if (point == null || point[0] < 2 || point[0] >= w - 2 || point[1] < 2 || point[1] >= h - 2) {
+            aimGuideX = -1.0f;
+            aimGuideY = -1.0f;
+            return;
+        }
+        if (aimGuideX < 0.0f || aimGuideY < 0.0f) {
+            aimGuideX = point[0];
+            aimGuideY = point[1];
+        } else {
+            // Low-pass interpolation makes the visual cue glide instead of jumping.
+            aimGuideX += (point[0] - aimGuideX) * 0.18f;
+            aimGuideY += (point[1] - aimGuideY) * 0.18f;
+        }
+        int x = Math.round(aimGuideX);
+        int y = Math.round(aimGuideY);
+        int color = 0xCC55FFFF;
+        g.fill(x - 5, y - 1, x - 2, y + 1, color);
+        g.fill(x + 2, y - 1, x + 5, y + 1, color);
+        g.fill(x - 1, y - 5, x + 1, y - 2, color);
+        g.fill(x - 1, y + 2, x + 1, y + 5, color);
     }
 
     private static void drawTargetHud(GuiGraphics g, Minecraft mc, int w, int h) {
