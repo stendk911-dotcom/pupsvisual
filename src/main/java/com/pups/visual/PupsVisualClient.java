@@ -1674,3 +1674,124 @@ public class PupsVisualClient implements ClientModInitializer {
     private static String styleNameRu() { return styleName(); }
 
 }
+
+/* -------------------------------------------------------------------------
+ * PupsVisual single-file compatibility layer.
+ * These classes replace the original Nebula-bound classes with small helpers
+ * that use only Java primitives and the existing PupsVisualClient settings.
+ * Nebula event buses, settings framework, mixins and packet queues are not
+ * present in this project, so those framework-specific hooks are intentionally
+ * not faked here.
+ * ------------------------------------------------------------------------- */
+
+final class PupsModuleRewrites {
+    private PupsModuleRewrites() {}
+    static void initialize() { /* No Nebula chat-rewrite subsystem is installed. */ }
+    static boolean handleChat(String message) { return true; }
+}
+
+final class AutoSprint {
+    private static final AutoSprint INSTANCE = new AutoSprint();
+    private boolean enabled;
+    private boolean keepSprint;
+    private boolean ignoreBlindness;
+    private AutoSprint() {}
+    static AutoSprint getInstance() { return INSTANCE; }
+    boolean isEnabled() { return enabled; }
+    void setEnabled(boolean value) { enabled = value; }
+    void setKeepSprint(boolean value) { keepSprint = value; }
+    void setIgnoreBlindness(boolean value) { ignoreBlindness = value; }
+    boolean preservesAttackSprint() { return enabled && keepSprint; }
+    boolean ignoresBlindness() { return enabled && ignoreBlindness; }
+}
+
+final class MaceHelper {
+    private static final MaceHelper INSTANCE = new MaceHelper();
+    private boolean enabled;
+    private MaceHelper() {}
+    static MaceHelper getInstance() { return INSTANCE; }
+    boolean isEnabled() { return enabled; }
+    void setEnabled(boolean value) {
+        enabled = value;
+        PupsVisualClient.autoMace = value;
+    }
+    boolean isMaxDamageEnabled() { return PupsVisualClient.maxMaceDamage; }
+    void setMaxDamageEnabled(boolean value) { PupsVisualClient.maxMaceDamage = value; }
+}
+
+final class SwordAnimations {
+    private static final SwordAnimations INSTANCE = new SwordAnimations();
+    private boolean enabled;
+    private float swingStrength = 1.0f;
+    private SwordAnimations() {}
+    static SwordAnimations getInstance() { return INSTANCE; }
+    boolean isEnabled() { return enabled; }
+    void setEnabled(boolean value) { enabled = value; }
+    float getSwingStrength() { return swingStrength; }
+    void setSwingStrength(float value) { swingStrength = Math.max(0.0f, Math.min(20.0f, value)); }
+    boolean shouldOverrideSwingDuration() { return enabled; }
+}
+
+final class AspectRatio {
+    private static final AspectRatio INSTANCE = new AspectRatio();
+    private float aspectRatio = 16.0f / 9.0f;
+    private AspectRatio() {}
+    static AspectRatio getInstance() { return INSTANCE; }
+    float getAspectRatio() { return aspectRatio; }
+    void setAspectRatio(float value) {
+        if (Float.isFinite(value) && value >= 0.25f && value <= 4.0f) aspectRatio = value;
+    }
+    int projectionWidth(int framebufferHeight, int originalWidth) {
+        if (framebufferHeight <= 0) return originalWidth;
+        return Math.max(1, Math.round(framebufferHeight * aspectRatio));
+    }
+}
+
+final class HolyTimeRotationController {
+    private HolyTimeRotationController() {}
+    static float wrapDegrees(float angle) {
+        angle %= 360.0f;
+        if (angle >= 180.0f) angle -= 360.0f;
+        if (angle < -180.0f) angle += 360.0f;
+        return angle;
+    }
+    static float approach(float current, float target, float maxStep) {
+        float delta = wrapDegrees(target - current);
+        float step = Math.max(0.0f, Math.min(Math.abs(delta), Math.abs(maxStep)));
+        return wrapDegrees(current + Math.copySign(step, delta));
+    }
+    static float yawTo(double fromX, double fromZ, double toX, double toZ) {
+        return wrapDegrees((float)(Math.toDegrees(Math.atan2(toZ - fromZ, toX - fromX)) - 90.0));
+    }
+    static float pitchTo(double fromX, double fromY, double fromZ, double toX, double toY, double toZ) {
+        double dx = toX - fromX, dy = toY - fromY, dz = toZ - fromZ;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        return (float)-Math.toDegrees(Math.atan2(dy, horizontal));
+    }
+}
+
+final class NoRender {
+    private static final NoRender INSTANCE = new NoRender();
+    private boolean enabled;
+    private NoRender() {}
+    static NoRender getInstance() { return INSTANCE; }
+    boolean isEnabled() { return enabled; }
+    void setEnabled(boolean value) { enabled = value; }
+    boolean isOverlayDisabled(String overlayName) {
+        // Overlay suppression must be connected to a Fabric render mixin to
+        // affect Minecraft rendering; this method only reports module state.
+        return enabled && overlayName != null && !overlayName.isBlank();
+    }
+}
+
+final class ShulkerPreview {
+    private static final ShulkerPreview INSTANCE = new ShulkerPreview();
+    private boolean enabled;
+    private ShulkerPreview() {}
+    static ShulkerPreview getInstance() { return INSTANCE; }
+    boolean isEnabled() { return enabled; }
+    void setEnabled(boolean value) { enabled = value; }
+    // Rendering item-container previews needs a dedicated GUI render callback
+    // and version-specific container component handling; no Nebula hooks remain.
+}
+
