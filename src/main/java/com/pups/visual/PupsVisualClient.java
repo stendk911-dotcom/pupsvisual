@@ -169,6 +169,7 @@ public class PupsVisualClient implements ClientModInitializer {
         menuKey = reg("minimenu", cat);
         ClientSendMessageEvents.ALLOW_CHAT.register(this::onChat);
         loadFriends();
+        PupsModuleRewrites.initialize();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (guiKey.consumeClick()) {
@@ -365,6 +366,7 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private boolean onChat(String message) {
+        if (!PupsModuleRewrites.handleChat(message)) return false;
         if (message.equals(".friend") || message.startsWith(".friend ")) {
             String[] args = message.trim().split("\\s+");
             if (args.length == 2 && args[1].equalsIgnoreCase("list")) {
