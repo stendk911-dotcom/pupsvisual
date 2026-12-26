@@ -562,7 +562,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (pos == null || pos[0] < 0 || pos[0] >= w || pos[1] < 0 || pos[1] >= h) continue;
             String nick = p.getDisplayName().getString();
             String armor = "Броня: ";
-            for (ItemStack piece : p.getArmorSlots()) {
+            for (ItemStack piece : p.getArmorItems()) {
                 if (!piece.isEmpty()) armor += piece.getHoverName().getString() + " ";
             }
             if (armor.equals("Броня: ")) armor += "нет";
