@@ -71,6 +71,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean autoSwapEnabled = false;
     private static String lastHeldCategory = "";
     public static int autoSwapMode = 0; // 0 same category, 1 swords, 2 totem, 3 pearls, 4 shield, 5 talisman/sphere, 6 any
+    private static Player airStuckPlayer = null;
     public static boolean autoMace = false;
     public static boolean maxMaceDamage = false;
     private static int previousMaceSlot = -1;
@@ -86,7 +87,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean optimizerParticles = true;
     public static boolean optimizerFoliage = false, optimizerGrass = false, optimizerFlowers = false, optimizerGrowth = false;
     private static boolean optimizerApplied = false;
-    private static Object previousParticleStatus = null;
+    private static net.minecraft.client.ParticleStatus previousParticleStatus = null;
     private static final double PVP_ASSIST_RANGE = 3.0;
     private static final float PVP_ASSIST_SMOOTHING = 0.68f;
     private static final float AIM_DEADZONE = 0.12f;
@@ -124,7 +125,8 @@ public class PupsVisualClient implements ClientModInitializer {
     private static final Map<String, Integer> serverBinds = new HashMap<>();
     private static final Map<String, Boolean> serverBindState = new HashMap<>();
     private static boolean xWasDown = false;
-    private static final AirStuck airStuck = new AirStuck();
+    private static boolean airStuckApplied = false;
+    private static boolean previousNoGravity = false;
     private static int nearbyOrbCount = 0;
     private static int orbCounterTicks = 0;
     private static int cachedEntityPlayers = 0, cachedEntityMobs = 0;
@@ -167,7 +169,6 @@ public class PupsVisualClient implements ClientModInitializer {
         menuKey = reg("minimenu", cat);
         ClientSendMessageEvents.ALLOW_CHAT.register(this::onChat);
         loadFriends();
-        PupsModuleRewrites.initialize();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (guiKey.consumeClick()) {
@@ -177,41 +178,23 @@ public class PupsVisualClient implements ClientModInitializer {
                 if (client.screen == null) client.setScreen(new Menu());
             }
             if (client.player == null || client.level == null) {
-                airStuck.tick(false, null);
+                if (airStuckApplied && airStuckPlayer != null) {
+                    airStuckPlayer.setNoGravity(previousNoGravity);
+                    airStuckApplied = false;
+                    airStuckPlayer = null;
+                }
                 lockedPvPTarget = null;
                 cachedVisualEntities = List.of();
                 visualCacheTicks = 0;
                 return;
             }
 
-            // Shared, throttled entity snapshot for ESP/radar/tags/arrows/counter.
-            // Do not scan the world when none of these features is active.
-            boolean needVisualEntities = ON[5] || ON[6] || ON[7] || ON[18]
-                    || (ON[20] && tagsEnabled) || ON[22];
-            if (!needVisualEntities) {
-                cachedVisualEntities = List.of();
-                cachedEntityPlayers = 0;
-                cachedEntityMobs = 0;
+            // Cache nearby living entities; HUD render callbacks may run multiple times per tick.
+            if (++visualCacheTicks >= 4 || cachedVisualEntities.isEmpty()) {
                 visualCacheTicks = 0;
-            } else if (++visualCacheTicks >= 5 || cachedVisualEntities.isEmpty()) {
-                visualCacheTicks = 0;
-                double visualRadius = 8.0;
-                if (ON[5] || ON[6] || ON[18] || (ON[20] && tagsEnabled))
-                    visualRadius = Math.max(visualRadius, espRange);
-                if (ON[7]) visualRadius = Math.max(visualRadius, radarRange);
-                if (ON[22]) visualRadius = Math.max(visualRadius, 64.0);
-                visualRadius = Math.min(128.0, visualRadius);
+                double visualRadius = Math.max(espRange, radarRange);
                 cachedVisualEntities = List.copyOf(client.level.getEntitiesOfClass(
-                        LivingEntity.class, client.player.getBoundingBox().inflate(visualRadius),
-                        entity -> entity != client.player && entity.isAlive()));
-                if (ON[18]) {
-                    cachedEntityPlayers = 0;
-                    cachedEntityMobs = 0;
-                    for (LivingEntity entity : cachedVisualEntities) {
-                        if (entity instanceof Player) cachedEntityPlayers++;
-                        else cachedEntityMobs++;
-                    }
-                }
+                        LivingEntity.class, client.player.getBoundingBox().inflate(visualRadius)));
             }
 
             for (Map.Entry<String, Integer> e : binds.entrySet()) {
@@ -263,11 +246,15 @@ public class PupsVisualClient implements ClientModInitializer {
                     }
                 }
             }
-            // Entity counter reuses the shared snapshot instead of performing
-            // another independent world query every ten ticks.
-            if (!ON[18]) {
+            if (ON[18] && ++entityCounterTicks >= 10) {
+                entityCounterTicks = 0;
                 cachedEntityPlayers = 0;
                 cachedEntityMobs = 0;
+                for (LivingEntity entity : client.level.getEntitiesOfClass(LivingEntity.class,
+                        client.player.getBoundingBox().inflate(espRange))) {
+                    if (entity == client.player || !entity.isAlive()) continue;
+                    if (entity instanceof Player) cachedEntityPlayers++; else cachedEntityMobs++;
+                }
             }
             target = null;
             if (client.hitResult instanceof EntityHitResult aimedHit
@@ -295,8 +282,21 @@ public class PupsVisualClient implements ClientModInitializer {
                 aimGuideVisible = false;
             }
 
-            // AirStuck: compatible adaptation of the supplied Shard fall-freeze logic.
-            airStuck.tick(ON[12], client.player);
+            if (ON[12]) {
+                if (!airStuckApplied || airStuckPlayer != client.player) {
+                    if (airStuckApplied && airStuckPlayer != null) airStuckPlayer.setNoGravity(previousNoGravity);
+                    previousNoGravity = client.player.isNoGravity();
+                    airStuckPlayer = client.player;
+                    airStuckApplied = true;
+                }
+                client.player.setDeltaMovement(Vec3.ZERO);
+                client.player.setNoGravity(true);
+                client.player.fallDistance = 0.0f;
+            } else if (airStuckApplied) {
+                if (airStuckPlayer != null) airStuckPlayer.setNoGravity(previousNoGravity);
+                airStuckApplied = false;
+                airStuckPlayer = null;
+            }
         });
 
         HudRenderCallback.EVENT.register((g, tick) -> {
@@ -365,7 +365,6 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private boolean onChat(String message) {
-        if (!PupsModuleRewrites.handleChat(message)) return false;
         if (message.equals(".friend") || message.startsWith(".friend ")) {
             String[] args = message.trim().split("\\s+");
             if (args.length == 2 && args[1].equalsIgnoreCase("list")) {
@@ -602,143 +601,26 @@ public class PupsVisualClient implements ClientModInitializer {
         }
     }
 
-    // Uses reflection so this source does not depend on a ParticleStatus package name
-    // that changed between Minecraft mapping/version combinations.
-    private static Object readParticleStatus(Minecraft mc) {
-        try {
-            Object option = mc.options.getClass().getMethod("particles").invoke(mc.options);
-            return option.getClass().getMethod("get").invoke(option);
-        } catch (ReflectiveOperationException ignored) { return null; }
-    }
-
-    private static boolean writeParticleStatus(Minecraft mc, Object value) {
-        if (value == null) return false;
-        try {
-            Object option = mc.options.getClass().getMethod("particles").invoke(mc.options);
-            for (java.lang.reflect.Method method : option.getClass().getMethods()) {
-                if (method.getName().equals("set") && method.getParameterCount() == 1
-                        && method.getParameterTypes()[0].isInstance(value)) {
-                    method.invoke(option, value);
-                    return true;
-                }
-            }
-        } catch (ReflectiveOperationException ignored) { }
-        return false;
-    }
-
-    private static Object minimalParticleStatus(Minecraft mc) {
-        Object current = readParticleStatus(mc);
-        if (current instanceof Enum<?> value) {
-            try {
-                @SuppressWarnings({"rawtypes", "unchecked"})
-                Object minimal = Enum.valueOf((Class) value.getDeclaringClass(), "MINIMAL");
-                return minimal;
-            } catch (IllegalArgumentException ignored) { }
-        }
-        return null;
-    }
-
     private static void applyOptimizer(boolean enabled) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.options == null) return;
         if (enabled) {
-            if (!optimizerApplied) previousParticleStatus = readParticleStatus(mc);
-            if (optimizerParticles) writeParticleStatus(mc, minimalParticleStatus(mc));
-            else if (previousParticleStatus != null) writeParticleStatus(mc, previousParticleStatus);
+            if (!optimizerApplied) previousParticleStatus = mc.options.particles().get();
+            if (optimizerParticles) mc.options.particles().set(net.minecraft.client.ParticleStatus.MINIMAL);
+            else if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
             optimizerApplied = true;
         } else if (optimizerApplied) {
-            if (previousParticleStatus != null) writeParticleStatus(mc, previousParticleStatus);
+            if (previousParticleStatus != null) mc.options.particles().set(previousParticleStatus);
             optimizerApplied = false;
-        }
-    }
-
-    /**
-     * Fabric-side adaptation of the supplied AirStuck. The original source depends
-     * on Nebula's Module/EventListener/PacketEvent/RotationController APIs, which
-     * are not part of this Fabric project. This keeps the Shard fall-freeze cycle
-     * without importing those unavailable dependencies.
-     */
-    private static final class AirStuck {
-        private static final long RELEASE_INTERVAL_NANOS = 1_200_000_000L;
-        private Player sessionPlayer;
-        private Vec3 freezePosition = Vec3.ZERO;
-        private Vec3 savedVelocity = Vec3.ZERO;
-        private double savedFallDistance;
-        private long frozenAt;
-        private boolean frozen;
-        private boolean releasing;
-
-        void tick(boolean enabled, Player player) {
-            if (!enabled || player == null) {
-                if (frozen && sessionPlayer != null && sessionPlayer.isAlive()) {
-                    sessionPlayer.setDeltaMovement(savedVelocity);
-                    sessionPlayer.fallDistance = savedFallDistance;
-                }
-                reset();
-                return;
-            }
-            if (sessionPlayer != player) reset();
-            sessionPlayer = player;
-
-            if (player.onGround()) {
-                frozen = false;
-                releasing = false;
-                savedVelocity = player.getDeltaMovement();
-                savedFallDistance = player.fallDistance;
-                return;
-            }
-
-            if (releasing) {
-                releasing = false;
-                savedVelocity = player.getDeltaMovement();
-                savedFallDistance = player.fallDistance;
-                if (player.getDeltaMovement().y < 0.0 && player.fallDistance > 0.0f) {
-                    freezePosition = player.position();
-                    frozen = true;
-                    frozenAt = System.nanoTime();
-                }
-            }
-
-            if (!frozen) {
-                savedVelocity = player.getDeltaMovement();
-                savedFallDistance = player.fallDistance;
-                if (savedFallDistance >= 0.45f && savedVelocity.y < 0.0) {
-                    freezePosition = player.position();
-                    frozen = true;
-                    frozenAt = System.nanoTime();
-                }
-            }
-
-            if (frozen && System.nanoTime() - frozenAt >= RELEASE_INTERVAL_NANOS) {
-                frozen = false;
-                releasing = true;
-                player.setDeltaMovement(savedVelocity);
-                player.fallDistance = savedFallDistance;
-                return;
-            }
-            if (frozen) {
-                player.setDeltaMovement(Vec3.ZERO);
-                player.setPos(freezePosition.x, freezePosition.y, freezePosition.z);
-            }
-        }
-
-        private void reset() {
-            sessionPlayer = null;
-            freezePosition = Vec3.ZERO;
-            savedVelocity = Vec3.ZERO;
-            savedFallDistance = 0.0;
-            frozenAt = 0L;
-            frozen = false;
-            releasing = false;
         }
     }
 
     private static void drawPlayerTags(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null || mc.level == null) return;
         int rendered = 0;
-        for (LivingEntity candidate : cachedVisualEntities) {\n            if (!(candidate instanceof Player p)) continue;
+        for (Player p : mc.level.players()) {
             if (rendered >= 12) break;
-            if (p == mc.player || !p.isAlive() || mc.player.distanceToSqr(p) > espRange * espRange) continue;
+            if (p == mc.player || !p.isAlive() || mc.player.distanceTo(p) > espRange) continue;
             int[] pos = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() + 0.35, p.getZ(), w, h);
             if (pos == null || pos[0] < 0 || pos[0] >= w || pos[1] < 0 || pos[1] >= h) continue;
             int center = pos[0];
@@ -1107,7 +989,7 @@ public class PupsVisualClient implements ClientModInitializer {
         final int cx = w / 2, cy = h / 2;
         final int radius = Math.max(28, Math.min(arrowsDistance, Math.min(w, h) / 2 - 18));
         final int size = Math.max(5, Math.min(16, arrowsSize));
-        for (LivingEntity candidate : cachedVisualEntities) {\n            if (!(candidate instanceof Player p)) continue;
+        for (Player p : mc.level.players()) {
             if (p == mc.player || !p.isAlive() || p.isSpectator()) continue;
             int[] projected = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() * 0.55, p.getZ(), w, h);
             if (projected != null && projected[0] >= 8 && projected[0] < w - 8 && projected[1] >= 8 && projected[1] < h - 8) continue;
@@ -1161,14 +1043,11 @@ public class PupsVisualClient implements ClientModInitializer {
         int rx = 68;
         int ry = h - 68;
         int r = 52;
-        // Один фон вместо ~8 500 отдельных fill-вызовов каждый кадр.
-        // Старый пиксельный круг радара был серьёзным источником просадки FPS.
         g.fill(rx - r - 5, ry - r - 18, rx + r + 5, ry + r + 5, 0xAA0B1019);
-        g.fill(rx - r, ry - r, rx + r, ry + r, 0x99101722);
         g.drawCenteredString(mc.font, "РАДАР  " + (int)radarRange + "м", rx, ry - r - 14, 0xFFE5EAF5);
-        // Редкая точечная сетка: 60 точек на окружность вместо 120.
+        for (int yy=-r; yy<=r; yy++) for (int xx=-r; xx<=r; xx++) if (xx*xx+yy*yy<=r*r) g.fill(rx+xx,ry+yy,rx+xx+1,ry+yy+1,0x99101722);
         for (int ring : new int[]{17, 34, 52}) {
-            for (int a = 0; a < 360; a += 6) {
+            for (int a = 0; a < 360; a += 3) {
                 double rad = Math.toRadians(a);
                 int px = rx + (int) (Math.cos(rad) * ring);
                 int py = ry + (int) (Math.sin(rad) * ring);
@@ -1179,16 +1058,13 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
         g.drawCenteredString(mc.font, "N", rx, ry-r-8, 0xFFFFFFFF);
         g.fill(rx - 2, ry - 2, rx + 2, ry + 2, 0xFF65B8FF);
-        for (LivingEntity entity : cachedVisualEntities) {
-            if (entity == mc.player || !entity.isAlive()) continue;
-            if (entity instanceof Player player) {
-                if (!player.isSpectator()) {
-                    drawRadarDot(g, mc, player.getX(), player.getZ(), rx, ry, r,
-                            isFriend(player) ? 0xFF55FF88 : 0xFFFF5555, 2);
-                }
-            } else {
-                drawRadarDot(g, mc, entity.getX(), entity.getZ(), rx, ry, r, 0xFFFFAA55, 1);
-            }
+        for (Player p : mc.level.players()) {
+            if (p != mc.player) drawRadarDot(g, mc, p.getX(), p.getZ(), rx, ry, r, isFriend(p) ? 0xFF55FF88 : 0xFFFF5555, 2);
+        }
+        for (LivingEntity e : cachedVisualEntities) {
+            if (e instanceof Player) continue;
+            if (!e.isAlive()) continue;
+            drawRadarDot(g, mc, e.getX(), e.getZ(), rx, ry, r, 0xFFFFAA55, 1);
         }
     }
 
@@ -1796,124 +1672,3 @@ public class PupsVisualClient implements ClientModInitializer {
     private static String styleNameRu() { return styleName(); }
 
 }
-
-/* -------------------------------------------------------------------------
- * PupsVisual single-file compatibility layer.
- * These classes replace the original Nebula-bound classes with small helpers
- * that use only Java primitives and the existing PupsVisualClient settings.
- * Nebula event buses, settings framework, mixins and packet queues are not
- * present in this project, so those framework-specific hooks are intentionally
- * not faked here.
- * ------------------------------------------------------------------------- */
-
-final class PupsModuleRewrites {
-    private PupsModuleRewrites() {}
-    static void initialize() { /* No Nebula chat-rewrite subsystem is installed. */ }
-    static boolean handleChat(String message) { return true; }
-}
-
-final class AutoSprint {
-    private static final AutoSprint INSTANCE = new AutoSprint();
-    private boolean enabled;
-    private boolean keepSprint;
-    private boolean ignoreBlindness;
-    private AutoSprint() {}
-    static AutoSprint getInstance() { return INSTANCE; }
-    boolean isEnabled() { return enabled; }
-    void setEnabled(boolean value) { enabled = value; }
-    void setKeepSprint(boolean value) { keepSprint = value; }
-    void setIgnoreBlindness(boolean value) { ignoreBlindness = value; }
-    boolean preservesAttackSprint() { return enabled && keepSprint; }
-    boolean ignoresBlindness() { return enabled && ignoreBlindness; }
-}
-
-final class MaceHelper {
-    private static final MaceHelper INSTANCE = new MaceHelper();
-    private boolean enabled;
-    private MaceHelper() {}
-    static MaceHelper getInstance() { return INSTANCE; }
-    boolean isEnabled() { return enabled; }
-    void setEnabled(boolean value) {
-        enabled = value;
-        PupsVisualClient.autoMace = value;
-    }
-    boolean isMaxDamageEnabled() { return PupsVisualClient.maxMaceDamage; }
-    void setMaxDamageEnabled(boolean value) { PupsVisualClient.maxMaceDamage = value; }
-}
-
-final class SwordAnimations {
-    private static final SwordAnimations INSTANCE = new SwordAnimations();
-    private boolean enabled;
-    private float swingStrength = 1.0f;
-    private SwordAnimations() {}
-    static SwordAnimations getInstance() { return INSTANCE; }
-    boolean isEnabled() { return enabled; }
-    void setEnabled(boolean value) { enabled = value; }
-    float getSwingStrength() { return swingStrength; }
-    void setSwingStrength(float value) { swingStrength = Math.max(0.0f, Math.min(20.0f, value)); }
-    boolean shouldOverrideSwingDuration() { return enabled; }
-}
-
-final class AspectRatio {
-    private static final AspectRatio INSTANCE = new AspectRatio();
-    private float aspectRatio = 16.0f / 9.0f;
-    private AspectRatio() {}
-    static AspectRatio getInstance() { return INSTANCE; }
-    float getAspectRatio() { return aspectRatio; }
-    void setAspectRatio(float value) {
-        if (Float.isFinite(value) && value >= 0.25f && value <= 4.0f) aspectRatio = value;
-    }
-    int projectionWidth(int framebufferHeight, int originalWidth) {
-        if (framebufferHeight <= 0) return originalWidth;
-        return Math.max(1, Math.round(framebufferHeight * aspectRatio));
-    }
-}
-
-final class HolyTimeRotationController {
-    private HolyTimeRotationController() {}
-    static float wrapDegrees(float angle) {
-        angle %= 360.0f;
-        if (angle >= 180.0f) angle -= 360.0f;
-        if (angle < -180.0f) angle += 360.0f;
-        return angle;
-    }
-    static float approach(float current, float target, float maxStep) {
-        float delta = wrapDegrees(target - current);
-        float step = Math.max(0.0f, Math.min(Math.abs(delta), Math.abs(maxStep)));
-        return wrapDegrees(current + Math.copySign(step, delta));
-    }
-    static float yawTo(double fromX, double fromZ, double toX, double toZ) {
-        return wrapDegrees((float)(Math.toDegrees(Math.atan2(toZ - fromZ, toX - fromX)) - 90.0));
-    }
-    static float pitchTo(double fromX, double fromY, double fromZ, double toX, double toY, double toZ) {
-        double dx = toX - fromX, dy = toY - fromY, dz = toZ - fromZ;
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-        return (float)-Math.toDegrees(Math.atan2(dy, horizontal));
-    }
-}
-
-final class NoRender {
-    private static final NoRender INSTANCE = new NoRender();
-    private boolean enabled;
-    private NoRender() {}
-    static NoRender getInstance() { return INSTANCE; }
-    boolean isEnabled() { return enabled; }
-    void setEnabled(boolean value) { enabled = value; }
-    boolean isOverlayDisabled(String overlayName) {
-        // Overlay suppression must be connected to a Fabric render mixin to
-        // affect Minecraft rendering; this method only reports module state.
-        return enabled && overlayName != null && !overlayName.isBlank();
-    }
-}
-
-final class ShulkerPreview {
-    private static final ShulkerPreview INSTANCE = new ShulkerPreview();
-    private boolean enabled;
-    private ShulkerPreview() {}
-    static ShulkerPreview getInstance() { return INSTANCE; }
-    boolean isEnabled() { return enabled; }
-    void setEnabled(boolean value) { enabled = value; }
-    // Rendering item-container previews needs a dedicated GUI render callback
-    // and version-specific container component handling; no Nebula hooks remain.
-}
-
