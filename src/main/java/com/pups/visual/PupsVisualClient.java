@@ -110,6 +110,34 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static final Set<String> FRIENDS = new TreeSet<>();
     private static Path friendsFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-friends.txt"); }
+
+    // Local launcher-style profiles (names only; no passwords or Microsoft credentials).
+    private static final List<String> LOCAL_PROFILES = new java.util.ArrayList<>();
+    private static String activeLocalProfile = "";
+    private static Path profilesFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-accounts.txt"); }
+    private static Path activeProfileFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-active-account.txt"); }
+
+    private static void loadLocalProfiles() {
+        LOCAL_PROFILES.clear();
+        try {
+            if (Files.exists(profilesFile())) {
+                for (String line : Files.readAllLines(profilesFile())) {
+                    String name = line.trim();
+                    if (name.matches("[A-Za-z0-9_]{3,16}") && !LOCAL_PROFILES.contains(name)) LOCAL_PROFILES.add(name);
+                }
+            }
+            if (Files.exists(activeProfileFile())) activeLocalProfile = Files.readString(activeProfileFile()).trim();
+            if (!LOCAL_PROFILES.contains(activeLocalProfile)) activeLocalProfile = LOCAL_PROFILES.isEmpty() ? "" : LOCAL_PROFILES.get(0);
+        } catch (Exception ignored) { }
+    }
+
+    private static void saveLocalProfiles() {
+        try {
+            Files.createDirectories(profilesFile().getParent());
+            Files.write(profilesFile(), LOCAL_PROFILES);
+            Files.writeString(activeProfileFile(), activeLocalProfile == null ? "" : activeLocalProfile);
+        } catch (Exception e) { msg("Не удалось сохранить локальные профили"); }
+    }
     private static void loadFriends() {
         try { if (Files.exists(friendsFile())) { FRIENDS.clear(); for (String line : Files.readAllLines(friendsFile())) if (line.matches("[A-Za-z0-9_]{1,16}")) FRIENDS.add(line.toLowerCase(Locale.ROOT)); } } catch (Exception ignored) {}
     }
@@ -197,6 +225,7 @@ public class PupsVisualClient implements ClientModInitializer {
         menuKey = reg("minimenu", cat);
         ClientSendMessageEvents.ALLOW_CHAT.register(this::onChat);
         loadFriends();
+        loadLocalProfiles();
         PupsModuleRewrites.initialize();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -1554,77 +1583,104 @@ public class PupsVisualClient implements ClientModInitializer {
      * dark navy background, restrained violet accents and a centered VP mark.
      */
     private static final class BrandMainMenu extends Screen {
-        private static final int ACCENT = 0xFF9A8BFF;
-        private static final int BUTTON = 0xFF22283B;
-        private static final int BUTTON_HOVER = 0xFF303852;
+        private static final int VIOLET = 0xFF9D7BFF;
+        private static final int TEXT = 0xFFF2F0FF;
+        private static final int MUTED = 0xFF85839E;
         private static final String[] LABELS = {
-            "Singleplayer", "Multiplayer", "Account Manager", "Settings", "Quit"
+            "ОДИНОЧНЫЙ МИР", "СЕТЕВАЯ ИГРА", "АККАУНТЫ", "НАСТРОЙКИ", "ВЫХОД"
         };
-        private static final String[] ICONS = {"◉", "◎", "♟", "⚙", "⏻"};
+        private static final String[] SUBS = {
+            "Создать или продолжить игру", "Подключиться к серверу", "Локальные игровые профили",
+            "Графика, звук и управление", "Закрыть Minecraft"
+        };
+        private static final String[] ICONS = {"S", "N", "A", "⚙", "×"};
+        private long openedAt = System.currentTimeMillis();
 
-        BrandMainMenu() {
-            super(Component.literal("PupsVisual — Пупс-Победа"));
-        }
+        BrandMainMenu() { super(Component.literal("PupsVisual — Пупс-Победа")); }
 
-        private int menuWidth() { return 174; }
-        private int buttonHeight() { return 30; }
-        private int firstButtonY() { return height / 2 - 85; }
-        private int buttonX() { return (width - menuWidth()) / 2; }
-        private int buttonY(int index) {
-            return firstButtonY() + index * 39 + (index == 4 ? 0 : 0);
+        private int panelW() { return Math.min(390, Math.max(300, width - 36)); }
+        private int panelX() { return (width - panelW()) / 2; }
+        private int cardTop() { return Math.max(176, height / 2 - 76); }
+        private int buttonY(int i) { return cardTop() + 18 + i * 49; }
+        private int buttonH() { return 42; }
+
+        private void drawGlow(GuiGraphics g, int cx, int cy, int radius, int color) {
+            for (int i = 5; i >= 0; i--) {
+                int r = radius + i * 17;
+                int alpha = Math.max(3, 17 - i * 2);
+                int c = (alpha << 24) | (color & 0x00FFFFFF);
+                g.fill(cx - r, cy - r, cx + r, cy + r, c);
+            }
         }
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-            // Deep navy base with a subtle central violet glow made from soft bands.
-            g.fill(0, 0, width, height, 0xFF0B0E18);
-            g.fill(width / 2 - 250, 0, width / 2 + 250, height, 0xFF0E1220);
-            g.fill(width / 2 - 170, 0, width / 2 + 170, height, 0xFF101426);
-
             int cx = width / 2;
-            int logoY = Math.max(20, height / 2 - 207);
-            // Custom geometric VP monogram.
-            g.fill(cx - 36, logoY + 2, cx + 36, logoY + 10, 0xFF252D4B);
-            g.fill(cx - 36, logoY + 2, cx - 28, logoY + 62, 0xFF252D4B);
-            g.fill(cx + 28, logoY + 2, cx + 36, logoY + 62, 0xFF252D4B);
-            g.fill(cx - 28, logoY + 54, cx + 28, logoY + 62, 0xFF252D4B);
-            g.fill(cx - 19, logoY + 17, cx + 19, logoY + 25, ACCENT);
-            g.fill(cx + 11, logoY + 17, cx + 19, logoY + 43, ACCENT);
-            g.fill(cx - 12, logoY + 36, cx + 19, logoY + 44, ACCENT);
-            g.fill(cx - 12, logoY + 36, cx - 4, logoY + 52, ACCENT);
-            g.drawCenteredString(font, "VP", cx, logoY + 19, 0xFFE7E5FF);
-            g.drawCenteredString(font, "ПУПС-ПОБЕДА", cx, logoY + 76, 0xFFB9C1D8);
-            g.drawCenteredString(font, "P U P S  V I S U A L", cx, logoY + 91, 0xFF69748F);
+            // Layered midnight background and restrained violet atmosphere.
+            g.fill(0, 0, width, height, 0xFF080912);
+            g.fill(0, 0, width, height / 3, 0xFF0B0D1A);
+            drawGlow(g, cx, height / 2 - 105, Math.max(70, Math.min(130, width / 5)), 0xFF6545C7);
+            g.fill(0, height - 2, width, height, 0xFF17132B);
+            // Fine decorative stars / particles, fixed positions for a calm premium look.
+            for (int i = 0; i < 34; i++) {
+                int sx = Math.floorMod(i * 97 + 31, Math.max(1, width));
+                int sy = Math.floorMod(i * 53 + 17, Math.max(1, height));
+                int a = 35 + (i % 4) * 13;
+                g.fill(sx, sy, sx + 1, sy + 1, (a << 24) | 0x00B9A5FF);
+            }
+
+            int logoY = Math.max(26, height / 2 - 220);
+            drawGlow(g, cx, logoY + 36, 34, 0xFF8060F0);
+            // Framed, custom VP monogram.
+            g.fill(cx - 47, logoY - 5, cx + 47, logoY + 83, 0x443F326F);
+            g.fill(cx - 44, logoY - 2, cx + 44, logoY + 80, 0xFF111323);
+            g.fill(cx - 43, logoY - 1, cx + 43, logoY, 0xFFB39BFF);
+            g.fill(cx - 43, logoY + 79, cx + 43, logoY + 80, 0xFF5C4A9A);
+            g.drawCenteredString(font, "V", cx - 13, logoY + 19, 0xFFF0EBFF);
+            g.drawCenteredString(font, "P", cx + 15, logoY + 19, 0xFFB69AFF);
+            g.fill(cx - 25, logoY + 54, cx + 25, logoY + 56, 0xFF7660C8);
+            g.drawCenteredString(font, "ПУПС-ПОБЕДА", cx, logoY + 91, TEXT);
+            g.drawCenteredString(font, "P U P S  V I S U A L", cx, logoY + 108, 0xFF9B91C4);
+            g.drawCenteredString(font, "CLIENT  •  1.21.11", cx, logoY + 124, MUTED);
+
+            int px = panelX(), py = cardTop();
+            int pw = panelW(), bottom = py + 18 + LABELS.length * 49 + 8;
+            g.fill(px - 1, py - 1, px + pw + 1, bottom + 1, 0x553F3670);
+            g.fill(px, py, px + pw, bottom, 0xE6101220);
+            g.fill(px, py, px + pw, py + 1, 0xFF514477);
+            g.drawString(font, "ГЛАВНОЕ МЕНЮ", px + 18, py + 7, 0xFFB8ACDF, false);
+            g.drawString(font, "●", px + pw - 27, py + 7, 0xFF8C76D9, false);
 
             for (int i = 0; i < LABELS.length; i++) {
-                int x = buttonX();
-                int y = buttonY(i);
-                boolean hover = mouseX >= x && mouseX <= x + menuWidth()
-                    && mouseY >= y && mouseY <= y + buttonHeight();
-                g.fill(x, y, x + menuWidth(), y + buttonHeight(),
-                    hover ? BUTTON_HOVER : BUTTON);
-                g.fill(x, y, x + menuWidth(), y + 1, hover ? ACCENT : 0xFF303951);
-                int textColor = i == 4 ? 0xFFFFA0A8 : 0xFFE4E8F4;
-                g.drawString(font, ICONS[i], x + 13, y + 10,
-                    i == 4 ? 0xFFFF8795 : ACCENT, false);
-                g.drawCenteredString(font, LABELS[i], cx + 8, y + 10, textColor);
+                int x = px + 12, y = buttonY(i), w = pw - 24;
+                boolean hover = mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + buttonH();
+                int bg = hover ? 0xFF29243E : 0xFF191B2B;
+                g.fill(x, y, x + w, y + buttonH(), bg);
+                g.fill(x, y, x + 3, y + buttonH(), hover ? 0xFFB49AFF : 0xFF5D4C91);
+                g.fill(x + 12, y + 8, x + 38, y + 34, hover ? 0xFF514078 : 0xFF29243E);
+                g.drawCenteredString(font, ICONS[i], x + 25, y + 16, i == 4 ? 0xFFFF8D9A : 0xFFD4C5FF);
+                g.drawString(font, LABELS[i], x + 49, y + 8, i == 4 ? 0xFFFFA0AA : TEXT, false);
+                g.drawString(font, SUBS[i], x + 49, y + 22, 0xFF8E8BA7, false);
+                g.drawString(font, "›", x + w - 19, y + 13, hover ? 0xFFD5C5FF : 0xFF77718F, false);
+                if (hover) g.fill(x + 4, y + buttonH() - 1, x + w, y + buttonH(), 0xFF8066C8);
             }
+            g.drawCenteredString(font, "VP  •  ПУПС-ПОБЕДА", cx, bottom + 10, 0xFF66627D);
             super.render(g, mouseX, mouseY, delta);
         }
 
         @Override
         public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
             if (event.button() != 0) return super.mouseClicked(event, doubleClick);
-            int mx = (int) event.x();
-            int my = (int) event.y();
+            int mx = (int) event.x(), my = (int) event.y();
+            int x = panelX() + 12, w = panelW() - 24;
             for (int i = 0; i < LABELS.length; i++) {
-                int x = buttonX(), y = buttonY(i);
-                if (mx < x || mx > x + menuWidth() || my < y || my > y + buttonHeight()) continue;
+                int y = buttonY(i);
+                if (mx < x || mx > x + w || my < y || my > y + buttonH()) continue;
                 Minecraft mc = Minecraft.getInstance();
                 switch (i) {
                     case 0 -> mc.setScreen(new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(this));
                     case 1 -> mc.setScreen(new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(this));
-                    case 2 -> mc.setScreen(new AccountInfoScreen(this));
+                    case 2 -> mc.setScreen(new LocalAccountsScreen(this));
                     case 3 -> mc.setScreen(new net.minecraft.client.gui.screens.options.OptionsScreen(this, mc.options));
                     case 4 -> mc.stop();
                 }
@@ -1632,29 +1688,87 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             return super.mouseClicked(event, doubleClick);
         }
-
         @Override public boolean isPauseScreen() { return false; }
     }
 
-    private static final class AccountInfoScreen extends Screen {
+    private static final class LocalAccountsScreen extends Screen {
         private final Screen parent;
-        AccountInfoScreen(Screen parent) {
-            super(Component.literal("Account Manager"));
+        private EditBox nameField;
+        private String status = "Добавь профиль по нику (3–16 символов)";
+
+        LocalAccountsScreen(Screen parent) {
+            super(Component.literal("PupsVisual — Локальные аккаунты"));
             this.parent = parent;
         }
+
+        @Override
+        protected void init() {
+            clearWidgets();
+            int cx = width / 2;
+            nameField = new EditBox(font, cx - 112, height / 2 - 92, 224, 22, Component.literal("Ник профиля"));
+            nameField.setMaxLength(16);
+            nameField.setHint(Component.literal("Например, PupsPlayer"));
+            addRenderableWidget(nameField);
+
+            addRenderableWidget(Button.builder(Component.literal("Создать профиль"), b -> createProfile())
+                .bounds(cx - 112, height / 2 - 62, 224, 22).build());
+
+            int visible = Math.min(LOCAL_PROFILES.size(), 6);
+            for (int i = 0; i < visible; i++) {
+                final String profile = LOCAL_PROFILES.get(i);
+                String label = (profile.equals(activeLocalProfile) ? "✓  " : "    ") + profile;
+                addRenderableWidget(Button.builder(Component.literal(label), b -> {
+                    activeLocalProfile = profile;
+                    saveLocalProfiles();
+                    status = "Выбран профиль: " + profile;
+                    rebuildWidgets();
+                }).bounds(cx - 112, height / 2 - 30 + i * 27, 224, 22).build());
+            }
+
+            int actionY = height / 2 - 30 + visible * 27;
+            addRenderableWidget(Button.builder(Component.literal("Удалить выбранный"), b -> {
+                if (activeLocalProfile.isEmpty()) { status = "Сначала выбери профиль"; return; }
+                LOCAL_PROFILES.remove(activeLocalProfile);
+                activeLocalProfile = LOCAL_PROFILES.isEmpty() ? "" : LOCAL_PROFILES.get(0);
+                saveLocalProfiles();
+                status = "Профиль удалён";
+                rebuildWidgets();
+            }).bounds(cx - 112, actionY, 224, 22).build());
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
+                .bounds(cx - 112, height - 34, 224, 20).build());
+        }
+
+        private void createProfile() {
+            String name = nameField.getValue().trim();
+            if (!name.matches("[A-Za-z0-9_]{3,16}")) {
+                status = "Ник: 3–16 символов, только A-Z, 0-9 и _";
+                return;
+            }
+            if (LOCAL_PROFILES.contains(name)) {
+                status = "Такой профиль уже существует";
+                return;
+            }
+            LOCAL_PROFILES.add(name);
+            activeLocalProfile = name;
+            saveLocalProfiles();
+            status = "Создан и выбран профиль: " + name;
+            nameField.setValue("");
+            rebuildWidgets();
+        }
+
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
             g.fill(0, 0, width, height, 0xFF0B0E18);
-            g.fill(width / 2 - 150, height / 2 - 65, width / 2 + 150, height / 2 + 65, 0xFF171D2D);
-            g.drawCenteredString(font, "ACCOUNT MANAGER", width / 2, height / 2 - 38, 0xFFE7E5FF);
-            g.drawCenteredString(font, "Управление Microsoft-аккаунтами выполняется", width / 2, height / 2 - 8, 0xFFB9C1D8);
-            g.drawCenteredString(font, "через официальный Minecraft Launcher.", width / 2, height / 2 + 7, 0xFFB9C1D8);
+            g.fill(width / 2 - 170, 0, width / 2 + 170, height, 0xFF101426);
+            g.drawCenteredString(font, "VP  /  LOCAL PROFILES", width / 2, 28, 0xFFE7E5FF);
+            g.drawCenteredString(font, "ПУПС-ПОБЕДА", width / 2, 44, 0xFFB9C1D8);
+            g.drawCenteredString(font, "Локальные профили: " + LOCAL_PROFILES.size(), width / 2, height / 2 - 119, 0xFF9A8BFF);
+            if (LOCAL_PROFILES.isEmpty()) g.drawCenteredString(font, "Пока нет профилей — создай первый", width / 2, height / 2 + 2, 0xFFB9C1D8);
+            g.drawCenteredString(font, status, width / 2, height - 53, 0xFFB9C1D8);
+            g.drawCenteredString(font, "Профили хранятся локально и не являются Microsoft-аккаунтами.", width / 2, height - 17, 0xFF78839D);
             super.render(g, mouseX, mouseY, delta);
         }
-        @Override protected void init() {
-            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
-                .bounds(width / 2 - 70, height / 2 + 28, 140, 22).build());
-        }
+
         @Override public boolean isPauseScreen() { return false; }
     }
 
