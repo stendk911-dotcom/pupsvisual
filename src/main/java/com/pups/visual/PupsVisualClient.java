@@ -1089,7 +1089,7 @@ public class PupsVisualClient implements ClientModInitializer {
             msg("Mace Helper: заряд ветра должен быть на панели быстрого доступа");
             return;
         }
-        if (maceClearObstacles && !mc.level.isSpaceEmpty(mc.player,
+        if (maceClearObstacles && !mc.level.noCollision(mc.player,
                 mc.player.getBoundingBox().expandTowards(0.0, 3.0, 0.0))) {
             msg("Mace Helper: над головой препятствие");
             return;
