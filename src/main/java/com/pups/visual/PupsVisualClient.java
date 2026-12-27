@@ -951,8 +951,16 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private static void attackAuraTarget(Minecraft mc, LivingEntity target) {
-        if (mc.player == null || mc.gameMode == null || target == null || !target.isAlive()) return;
-        if (!isValidAuraTarget(mc, target)) return;
+        if (mc.player == null || mc.gameMode == null || target == null || !target.isAlive()) {
+            HolyTimeRotationController.reset();
+            return;
+        }
+        if (!isValidAuraTarget(mc, target)) {
+            HolyTimeRotationController.reset();
+            return;
+        }
+        // HolyTime-style smooth camera rotation using normal client yaw/pitch.
+        if (kaRotation == 5 && !HolyTimeRotationController.update(mc, target)) return;
         if (kaNoWalls && !mc.player.hasLineOfSight(target)) return;
         if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
         if (mc.player.getAttackStrengthScale(0.5F) < kaCharge) return;
@@ -1665,7 +1673,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 kaSwing=!kaSwing; b.setMessage(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
             }).bounds(x,y,290,20).build()); y+=27;
             addRenderableWidget(Button.builder(Component.literal("Ротация: " + rotationName()), b -> {
-                kaRotation=(kaRotation+1)%5; b.setMessage(Component.literal("Ротация: " + rotationName()));
+                kaRotation=(kaRotation+1)%6; b.setMessage(Component.literal("Ротация: " + rotationName()));
             }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> { kaCritOnly=!kaCritOnly; b.setMessage(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ"))); }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("HolyTime: " + (kaHolyTimeCompat ? "совместимость ВКЛ" : "ВЫКЛ")), b -> {
@@ -1687,7 +1695,7 @@ public class PupsVisualClient implements ClientModInitializer {
             }).bounds(x,y,290,20).build()); y+=27;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());
         }
-        private String rotationName() { return switch (kaRotation) { case 0 -> "Мгновенная"; case 1 -> "Быстрая"; case 2 -> "Плавная"; case 3 -> "Ручная"; default -> "Свободная (без автонаведения)"; }; }
+        private String rotationName() { return switch (kaRotation) { case 0 -> "Мгновенная"; case 1 -> "Быстрая"; case 2 -> "Плавная"; case 3 -> "Ручная"; case 4 -> "Свободная"; default -> "HolyTime (плавная)"; }; }
         private void addRenderableableFov(int x,int y) {
             addRenderableWidget(Button.builder(Component.literal("Угол обзора: " + (int)kaFov), b -> {
                 kaFov = kaFov >= 360 ? 60 : kaFov + 60; b.setMessage(Component.literal("Угол обзора: " + (int)kaFov));
@@ -1941,26 +1949,70 @@ final class AspectRatio {
     }
 }
 
+/**
+ * Fabric/Mojmap adaptation of the uploaded HolyTimeRotationController.
+ * Uses ordinary player yaw/pitch updates; no packet spoofing or anti-cheat bypass.
+ */
 final class HolyTimeRotationController {
+    private static final float YAW_SPEED = 120.0F;
+    private static final float PITCH_SPEED = 90.0F;
+    private static final float MACE_SPEED_MULTIPLIER = 1.25F;
+
     private HolyTimeRotationController() {}
-    static float wrapDegrees(float angle) {
-        angle %= 360.0f;
-        if (angle >= 180.0f) angle -= 360.0f;
-        if (angle < -180.0f) angle += 360.0f;
-        return angle;
+
+    static boolean update(Minecraft mc, LivingEntity entity) {
+        if (mc == null || mc.player == null || mc.level == null
+                || entity == null || !entity.isAlive()) {
+            reset();
+            return false;
+        }
+
+        Player player = mc.player;
+        var box = entity.getBoundingBox();
+        double contractXZ = Math.min(entity.getBbWidth() * 0.16D, 0.09D);
+        double contractY = Math.min(entity.getBbHeight() * 0.10D, 0.15D);
+
+        double minX = box.minX + contractXZ, maxX = box.maxX - contractXZ;
+        double minY = box.minY + contractY, maxY = box.maxY - contractY;
+        double minZ = box.minZ + contractXZ, maxZ = box.maxZ - contractXZ;
+        if (minX > maxX) minX = maxX = (box.minX + box.maxX) * 0.5D;
+        if (minY > maxY) minY = maxY = (box.minY + box.maxY) * 0.5D;
+        if (minZ > maxZ) minZ = maxZ = (box.minZ + box.maxZ) * 0.5D;
+
+        Vec3 eye = player.getEyePosition();
+        Vec3 velocity = entity.getDeltaMovement().scale(0.15D);
+        double pointX = clamp(entity.getX() + velocity.x, minX, maxX);
+        double pointY = clamp(entity.getY() + entity.getBbHeight() * 0.66D + velocity.y, minY, maxY);
+        double pointZ = clamp(entity.getZ() + velocity.z, minZ, maxZ);
+
+        double dx = pointX - eye.x, dy = pointY - eye.y, dz = pointZ - eye.z;
+        double horizontal = Math.hypot(dx, dz);
+        if (dx * dx + dy * dy + dz * dz < 1.0E-8D) return false;
+
+        float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float targetPitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(dy, horizontal)), -89.0F, 89.0F);
+        float multiplier = player.getMainHandItem().is(Items.MACE) ? MACE_SPEED_MULTIPLIER : 1.0F;
+
+        float yawStep = YAW_SPEED * multiplier / 20.0F;
+        float pitchStep = PITCH_SPEED * multiplier / 20.0F;
+        float yawDelta = Mth.wrapDegrees(targetYaw - player.getYRot());
+        float nextYaw = player.getYRot() + Mth.clamp(yawDelta, -yawStep, yawStep);
+        float nextPitch = player.getXRot() + Mth.clamp(targetPitch - player.getXRot(), -pitchStep, pitchStep);
+
+        player.setYRot(Mth.wrapDegrees(nextYaw));
+        player.setXRot(Mth.clamp(nextPitch, -89.0F, 89.0F));
+        player.yRotO = player.getYRot();
+        player.xRotO = player.getXRot();
+        return Math.abs(Mth.wrapDegrees(targetYaw - player.getYRot())) <= 3.0F
+                && Math.abs(targetPitch - player.getXRot()) <= 3.0F;
     }
-    static float approach(float current, float target, float maxStep) {
-        float delta = wrapDegrees(target - current);
-        float step = Math.max(0.0f, Math.min(Math.abs(delta), Math.abs(maxStep)));
-        return wrapDegrees(current + Math.copySign(step, delta));
+
+    static void reset() {
+        // No persistent rotation state; the next manual mouse input remains authoritative.
     }
-    static float yawTo(double fromX, double fromZ, double toX, double toZ) {
-        return wrapDegrees((float)(Math.toDegrees(Math.atan2(toZ - fromZ, toX - fromX)) - 90.0));
-    }
-    static float pitchTo(double fromX, double fromY, double fromZ, double toX, double toY, double toZ) {
-        double dx = toX - fromX, dy = toY - fromY, dz = toZ - fromZ;
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-        return (float)-Math.toDegrees(Math.atan2(dy, horizontal));
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
     }
 }
 
