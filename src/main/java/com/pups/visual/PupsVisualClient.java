@@ -1,4 +1,3 @@
-
 package com.pups.visual;
 
 import com.mojang.blaze3d.platform.InputConstants;
@@ -41,6 +40,8 @@ import java.nio.file.Path;
 import net.fabricmc.loader.api.FabricLoader;
 
 public class PupsVisualClient implements ClientModInitializer {
+
+    private static final int[] RADAR_RINGS = {17, 34, 52};
 
     public static final String[] NAMES = {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
@@ -132,6 +133,15 @@ public class PupsVisualClient implements ClientModInitializer {
     private static List<LivingEntity> cachedVisualEntities = List.of();
     private static int visualCacheTicks = 0;
     private static int entityCounterTicks = 0;
+
+    // Camera projection is prepared once per HUD frame instead of allocating
+    // several Vec3 objects and recalculating FOV for every entity/feature.
+    private static double cameraX, cameraY, cameraZ;
+    private static double forwardX, forwardY, forwardZ;
+    private static double rightX, rightY, rightZ;
+    private static double upX, upY, upZ;
+    private static double projectionScale;
+    private static int renderWidth, renderHeight;
     private static int waitingBindIndex = -1;
     private static String waitingItemBindName = null;
     private static String waitingServerBindName = null;
@@ -182,6 +192,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 lockedPvPTarget = null;
                 cachedVisualEntities = List.of();
                 visualCacheTicks = 0;
+                projectionScale = 0.0;
                 return;
             }
 
@@ -194,14 +205,16 @@ public class PupsVisualClient implements ClientModInitializer {
                 cachedEntityPlayers = 0;
                 cachedEntityMobs = 0;
                 visualCacheTicks = 0;
-            } else if (++visualCacheTicks >= 5 || cachedVisualEntities.isEmpty()) {
+            } else if (++visualCacheTicks >= 8 || cachedVisualEntities.isEmpty()) {
                 visualCacheTicks = 0;
                 double visualRadius = 8.0;
                 if (ON[5] || ON[6] || ON[18] || (ON[20] && tagsEnabled))
                     visualRadius = Math.max(visualRadius, espRange);
                 if (ON[7]) visualRadius = Math.max(visualRadius, radarRange);
                 if (ON[22]) visualRadius = Math.max(visualRadius, 64.0);
-                visualRadius = Math.min(128.0, visualRadius);
+                // All built-in visual features work within 64 blocks. A larger
+                // world query only adds CPU cost and creates unnecessary objects.
+                visualRadius = Math.min(64.0, visualRadius);
                 cachedVisualEntities = List.copyOf(client.level.getEntitiesOfClass(
                         LivingEntity.class, client.player.getBoundingBox().inflate(visualRadius),
                         entity -> entity != client.player && entity.isAlive()));
@@ -306,6 +319,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (mc.level == null) return;
             int w = mc.getWindow().getGuiScaledWidth();
             int h = mc.getWindow().getGuiScaledHeight();
+            prepareProjection(mc, w, h);
 
             if (ON[1]) {
                 String wm = "Pups Visual v4.2";
@@ -737,7 +751,8 @@ public class PupsVisualClient implements ClientModInitializer {
     private static void drawPlayerTags(GuiGraphics g, Minecraft mc, int w, int h) {
         if (mc.player == null || mc.level == null) return;
         int rendered = 0;
-        for (LivingEntity candidate : cachedVisualEntities) {\n            if (!(candidate instanceof Player p)) continue;
+        for (LivingEntity candidate : cachedVisualEntities) {
+            if (!(candidate instanceof Player p)) continue;
             if (rendered >= 12) break;
             if (p == mc.player || !p.isAlive() || mc.player.distanceToSqr(p) > espRange * espRange) continue;
             int[] pos = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() + 0.35, p.getZ(), w, h);
@@ -1064,12 +1079,56 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private static void drawLine(GuiGraphics g, int x1, int y1, int x2, int y2, int col) {
-        int steps = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
-        for (int i = 0; i <= steps; i++) {
-            float t = i / (float) steps;
-            int x = (int) (x1 + (x2 - x1) * t);
-            int y = (int) (y1 + (y2 - y1) * t);
+        // Fast paths for the overwhelmingly common HUD box edges.
+        if (y1 == y2) {
+            if (y1 < 0 || y1 >= renderHeight) return;
+            int left = Math.max(0, Math.min(x1, x2));
+            int right = Math.min(renderWidth, Math.max(x1, x2) + 1);
+            if (right > left) g.fill(left, y1, right, y1 + 1, col);
+            return;
+        }
+        if (x1 == x2) {
+            if (x1 < 0 || x1 >= renderWidth) return;
+            int top = Math.max(0, Math.min(y1, y2));
+            int bottom = Math.min(renderHeight, Math.max(y1, y2) + 1);
+            if (bottom > top) g.fill(x1, top, x1 + 1, bottom, col);
+            return;
+        }
+
+        // Liang-Barsky clipping prevents off-screen entities from causing
+        // thousands of pointless per-pixel GUI calls.
+        double dx = x2 - x1, dy = y2 - y1;
+        double t0 = 0.0, t1 = 1.0;
+        double[] p = {-dx, dx, -dy, dy};
+        double[] q = {x1, renderWidth - 1.0 - x1, y1, renderHeight - 1.0 - y1};
+        for (int i = 0; i < 4; i++) {
+            if (Math.abs(p[i]) < 1.0E-9) {
+                if (q[i] < 0.0) return;
+            } else {
+                double r = q[i] / p[i];
+                if (p[i] < 0.0) t0 = Math.max(t0, r);
+                else t1 = Math.min(t1, r);
+                if (t0 > t1) return;
+            }
+        }
+        int ax = (int)Math.round(x1 + t0 * dx);
+        int ay = (int)Math.round(y1 + t0 * dy);
+        int bx = (int)Math.round(x1 + t1 * dx);
+        int by = (int)Math.round(y1 + t1 * dy);
+        int steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay));
+        if (steps == 0) {
+            g.fill(ax, ay, ax + 1, ay + 1, col);
+            return;
+        }
+        int sx = Math.abs(bx - ax), sy = Math.abs(by - ay);
+        int err = sx - sy;
+        int x = ax, y = ay;
+        while (true) {
             g.fill(x, y, x + 1, y + 1, col);
+            if (x == bx && y == by) break;
+            int e2 = err << 1;
+            if (e2 > -sy) { err -= sy; x += ax < bx ? 1 : -1; }
+            if (e2 < sx) { err += sx; y += ay < by ? 1 : -1; }
         }
     }
 
@@ -1108,7 +1167,8 @@ public class PupsVisualClient implements ClientModInitializer {
         final int cx = w / 2, cy = h / 2;
         final int radius = Math.max(28, Math.min(arrowsDistance, Math.min(w, h) / 2 - 18));
         final int size = Math.max(5, Math.min(16, arrowsSize));
-        for (LivingEntity candidate : cachedVisualEntities) {\n            if (!(candidate instanceof Player p)) continue;
+        for (LivingEntity candidate : cachedVisualEntities) {
+            if (!(candidate instanceof Player p)) continue;
             if (p == mc.player || !p.isAlive() || p.isSpectator()) continue;
             int[] projected = screenPos(mc, p.getX(), p.getY() + p.getBbHeight() * 0.55, p.getZ(), w, h);
             if (projected != null && projected[0] >= 8 && projected[0] < w - 8 && projected[1] >= 8 && projected[1] < h - 8) continue;
@@ -1168,8 +1228,8 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(rx - r, ry - r, rx + r, ry + r, 0x99101722);
         g.drawCenteredString(mc.font, "РАДАР  " + (int)radarRange + "м", rx, ry - r - 14, 0xFFE5EAF5);
         // Редкая точечная сетка: 60 точек на окружность вместо 120.
-        for (int ring : new int[]{17, 34, 52}) {
-            for (int a = 0; a < 360; a += 6) {
+        for (int ring : RADAR_RINGS) {
+            for (int a = 0; a < 360; a += 12) {
                 double rad = Math.toRadians(a);
                 int px = rx + (int) (Math.cos(rad) * ring);
                 int py = ry + (int) (Math.sin(rad) * ring);
@@ -1205,23 +1265,34 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(px - size, py - size, px + size, py + size, col);
     }
 
-    private static int[] screenPos(Minecraft mc, double wx, double wy, double wz, int width, int height) {
-        if (mc.player == null) return null;
-        if (mc.options == null) return null;
+    private static void prepareProjection(Minecraft mc, int width, int height) {
+        renderWidth = Math.max(1, width);
+        renderHeight = Math.max(1, height);
+        if (mc.player == null || mc.options == null) {
+            projectionScale = 0.0;
+            return;
+        }
         Vec3 eye = mc.player.getEyePosition();
-        Vec3 fwd = mc.player.getViewVector(1.0f);
-        Vec3 right = fwd.cross(new Vec3(0.0, 1.0, 0.0));
+        Vec3 forward = mc.player.getViewVector(1.0f).normalize();
+        Vec3 right = forward.cross(new Vec3(0.0, 1.0, 0.0));
         if (right.lengthSqr() < 1.0E-4) right = new Vec3(1.0, 0.0, 0.0);
         else right = right.normalize();
-        Vec3 up = right.cross(fwd).normalize();
-        Vec3 delta = new Vec3(wx - eye.x, wy - eye.y, wz - eye.z);
-        double df = delta.dot(fwd);
-        if (df <= 0.1) return null;
-        double scale = (height / 2.0) / Math.tan(Math.toRadians(mc.options.fov().get()) / 2.0);
-        return new int[]{
-            (int) (width / 2.0 + (delta.dot(right) / df) * scale),
-            (int) (height / 2.0 - (delta.dot(up) / df) * scale)
-        };
+        Vec3 up = right.cross(forward).normalize();
+        cameraX = eye.x; cameraY = eye.y; cameraZ = eye.z;
+        forwardX = forward.x; forwardY = forward.y; forwardZ = forward.z;
+        rightX = right.x; rightY = right.y; rightZ = right.z;
+        upX = up.x; upY = up.y; upZ = up.z;
+        projectionScale = (height / 2.0) / Math.tan(Math.toRadians(mc.options.fov().get()) / 2.0);
+    }
+
+    private static int[] screenPos(Minecraft mc, double wx, double wy, double wz, int width, int height) {
+        if (mc.player == null || projectionScale <= 0.0) return null;
+        double dx = wx - cameraX, dy = wy - cameraY, dz = wz - cameraZ;
+        double depth = dx * forwardX + dy * forwardY + dz * forwardZ;
+        if (depth <= 0.1) return null;
+        int sx = (int)(width / 2.0 + ((dx * rightX + dy * rightY + dz * rightZ) / depth) * projectionScale);
+        int sy = (int)(height / 2.0 - ((dx * upX + dy * upY + dz * upZ) / depth) * projectionScale);
+        return new int[]{sx, sy};
     }
 
     private static void drawKeystrokes(GuiGraphics g, Minecraft mc, int w, int h) {
