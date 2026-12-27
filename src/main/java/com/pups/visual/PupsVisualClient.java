@@ -10,6 +10,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
@@ -951,16 +952,8 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     private static void attackAuraTarget(Minecraft mc, LivingEntity target) {
-        if (mc.player == null || mc.gameMode == null || target == null || !target.isAlive()) {
-            HolyTimeRotationController.reset();
-            return;
-        }
-        if (!isValidAuraTarget(mc, target)) {
-            HolyTimeRotationController.reset();
-            return;
-        }
-        // HolyTime-style smooth camera rotation using normal client yaw/pitch.
-        if (kaRotation == 5 && !HolyTimeRotationController.update(mc, target)) return;
+        if (mc.player == null || mc.gameMode == null || target == null || !target.isAlive()) return;
+        if (!isValidAuraTarget(mc, target)) return;
         if (kaNoWalls && !mc.player.hasLineOfSight(target)) return;
         if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
         if (mc.player.getAttackStrengthScale(0.5F) < kaCharge) return;
@@ -1442,7 +1435,11 @@ public class PupsVisualClient implements ClientModInitializer {
         private static final String[] GROUP_NAMES = {"COMBAT", "MOVEMENT", "VISUALS", "PLAYER", "MISC"};
         private static final int ACCENT = 0xFFA78BFA;
         private static final int PANEL = 0xEE171522;
-        private static final int ROW = 25;
+        private static final int ROW = 34;
+        private int selectedGroup = 0;
+        private int scrollOffset = 0;
+        private String searchText = "";
+        private EditBox searchField;
 
         public Menu() { super(Component.literal("Pups Visual")); }
 
@@ -1477,13 +1474,24 @@ public class PupsVisualClient implements ClientModInitializer {
             return "KEY";
         }
 
-        private int panelW() { return Math.max(100, Math.min(210, (width - 48) / 5)); }
-        private int panelX(int group) { return (width - (panelW() * 5 + 32)) / 2 + group * (panelW() + 8); }
-        private int panelTop() { return 48; }
-        private int rowY(int row) { return panelTop() + 32 + row * ROW; }
+        private int panelW() { return Math.min(620, Math.max(280, width - 310)); }
+        private int panelX() { return Math.max(170, (width - panelW()) / 2 + 72); }
+        private int panelTop() { return Math.max(54, (height - 430) / 2); }
+        private int rowY(int row) { return panelTop() + 76 + (row - scrollOffset) * ROW; }
+        private int sidebarX() { return panelX() - 166; }
+        private boolean visibleModule(int index) { return SHORT_NAMES[index].toLowerCase(java.util.Locale.ROOT).contains(searchText.toLowerCase(java.util.Locale.ROOT)); }
 
         @Override
-        protected void init() { clearWidgets(); }
+        protected void init() {
+            clearWidgets();
+            int x = panelX(), top = panelTop(), w = panelW();
+            searchField = new EditBox(font, x + w - 178, top + 14, 158, 20, Component.literal("Поиск модулей"));
+            searchField.setMaxLength(32);
+            searchField.setHint(Component.literal("Поиск модулей..."));
+            searchField.setValue(searchText);
+            searchField.setResponder(value -> { searchText = value; scrollOffset = 0; });
+            addRenderableWidget(searchField);
+        }
 
         // Refresh entry point for sibling screens; Screen.rebuildWidgets() is protected.
         void refreshMenuWidgets() {
@@ -1542,62 +1550,89 @@ public class PupsVisualClient implements ClientModInitializer {
                 return true;
             }
             double mx = event.x(), my = event.y();
+            int sx = sidebarX(), top = panelTop();
             for (int group = 0; group < GROUPS.length; group++) {
-                int x = panelX(group);
-                for (int row = 0; row < GROUPS[group].length; row++) {
-                    int y = rowY(row), index = GROUPS[group][row];
-                    if (mx < x || mx >= x + panelW() || my < y || my >= y + ROW) continue;
-                    if (event.button() == 1 || (event.button() == 0 && mx >= x + panelW() - 23)) {
-                        if (index == 12) Minecraft.getInstance().setScreen(new AirStuckSettings(this));
-                        else if (index == 11) Minecraft.getInstance().setScreen(new AttackAuraSettings(this));
-                        else if (index == 14) Minecraft.getInstance().setScreen(new TriggerBotSettings(this));
-                        else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
-                        else if (index == 16) Minecraft.getInstance().setScreen(new MaceHelperSettings(this));
-                        else if (index == 13) Minecraft.getInstance().setScreen(new ServerHelperSettings(this));
-                        else if (index == 22 || index == 23) Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
-                        else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
-                    } else if (event.button() == 2) {
-                        waitingBindIndex = index;
-                    } else if (event.button() == 0) flip(index);
-                    return true;
-                }
+                int cy = top + 66 + group * 39;
+                if (mx >= sx + 8 && mx <= sx + 158 && my >= cy && my < cy + 34 && event.button() == 0) { selectedGroup = group; scrollOffset = 0; return true; }
+            }
+            int x = panelX();
+            int visibleRow = 0;
+            for (int row = 0; row < GROUPS[selectedGroup].length; row++) {
+                int index = GROUPS[selectedGroup][row];
+                if (!visibleModule(index)) continue;
+                int y = rowY(visibleRow++);
+                if (mx < x + 12 || mx >= x + panelW() - 12 || my < y || my >= y + ROW - 3) continue;
+                if (event.button() == 1 || (event.button() == 0 && mx >= x + panelW() - 92)) {
+                    if (index == 12) Minecraft.getInstance().setScreen(new AirStuckSettings(this));
+                    else if (index == 11) Minecraft.getInstance().setScreen(new AttackAuraSettings(this));
+                    else if (index == 14) Minecraft.getInstance().setScreen(new TriggerBotSettings(this));
+                    else if (index == 15) Minecraft.getInstance().setScreen(new AimAssistSettings(this));
+                    else if (index == 16) Minecraft.getInstance().setScreen(new MaceHelperSettings(this));
+                    else if (index == 13) Minecraft.getInstance().setScreen(new ServerHelperSettings(this));
+                    else Minecraft.getInstance().setScreen(new ModuleSettings(this, index));
+                } else if (event.button() == 2) waitingBindIndex = index;
+                else if (event.button() == 0) flip(index);
+                return true;
             }
             return super.mouseClicked(event, doubleClick);
         }
 
         @Override
         public boolean mouseScrolled(double mx, double my, double hx, double vy) {
-            return super.mouseScrolled(mx, my, hx, vy);
+            int count = 0; for (int module : GROUPS[selectedGroup]) if (visibleModule(module)) count++;
+            int max = Math.max(0, count - Math.max(1, (height - panelTop() - 150) / ROW));
+            scrollOffset = Math.max(0, Math.min(max, scrollOffset - (int)Math.signum(vy) * 2));
+            return true;
         }
 
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
-            renderBackground(g, mx, my, delta);
-            g.fill(0, 0, width, height, 0x99101018);
-            g.fill(0, 0, width, 34, 0xF0171720);
-            g.fill(0, 33, width, 34, ACCENT);
-            g.drawCenteredString(font, "PUPS VISUAL", width / 2, 6, 0xFFFFFFFF);
-            g.drawCenteredString(font, "CLICK GUI", width / 2, 19, 0xFFB7A5E8);
+            g.fill(0, 0, width, height, 0xE9090B12);
+            int x = panelX(), sx = sidebarX(), top = panelTop(), w = panelW();
+            // Main window and sidebar
+            g.fill(sx + 3, top + 4, x + w + 4, Math.min(height - 24, top + 470), 0x66000000);
+            g.fill(sx, top, sx + 166, Math.min(height - 28, top + 470), 0xFF11141E);
+            g.fill(x, top, x + w, Math.min(height - 28, top + 470), 0xFF11141E);
+            g.fill(sx, top, sx + 166, top + 3, ACCENT);
+            g.fill(x, top, x + w, top + 3, ACCENT);
+            g.drawString(font, "PUPS", sx + 17, top + 17, 0xFFFFFFFF, true);
+            g.drawString(font, "VISUAL CLIENT", sx + 17, top + 31, 0xFF9BA3B8, false);
+            g.fill(sx + 12, top + 52, sx + 154, top + 53, 0xFF303747);
             for (int group = 0; group < GROUPS.length; group++) {
-                int x = panelX(group), w = panelW(), top = panelTop();
-                int bottom = rowY(GROUPS[group].length) + 4;
-                g.fill(x + 2, top + 3, x + w + 2, bottom + 3, 0x55000000);
-                g.fill(x, top, x + w, bottom, 0xF01B1A24);
-                g.fill(x, top, x + w, top + 27, 0xFF292535);
-                g.fill(x, top, x + w, top + 2, ACCENT);
-                g.drawCenteredString(font, GROUP_NAMES[group], x + w / 2, top + 9, 0xFFF3EEFF);
-                for (int row = 0; row < GROUPS[group].length; row++) {
-                    int index = GROUPS[group][row], y = rowY(row);
-                    boolean hover = mx >= x && mx < x + w && my >= y && my < y + ROW;
-                    boolean enabled = ON[index];
-                    g.fill(x + 3, y, x + w - 3, y + ROW - 2, hover ? 0xFF383246 : enabled ? 0xFF30283F : 0xFF22212B);
-                    if (enabled) g.fill(x + 3, y, x + 5, y + ROW - 2, ACCENT);
-                    g.drawString(font, SHORT_NAMES[index], x + 9, y + 7, enabled ? 0xFFF5EEFF : 0xFFAAA7B5, false);
-                    g.drawString(font, "+", x + w - 15, y + 7, 0xFFB7A5E8, false);
-                }
+                int cy = top + 66 + group * 39;
+                boolean active = selectedGroup == group;
+                g.fill(sx + 8, cy, sx + 158, cy + 32, active ? 0xFF29243B : (mx >= sx + 8 && mx <= sx + 158 && my >= cy && my < cy + 32 ? 0xFF202635 : 0xFF151A26));
+                if (active) g.fill(sx + 8, cy + 5, sx + 11, cy + 27, ACCENT);
+                g.drawString(font, GROUP_NAMES[group], sx + 20, cy + 12, active ? 0xFFFFFFFF : 0xFF9AA4B8, false);
+                int count = 0; for (int module : GROUPS[group]) if (visibleModule(module)) count++;
+                g.drawString(font, String.valueOf(count), sx + 140, cy + 12, 0xFF727D92, false);
             }
-            String hint = waitingBindIndex >= 0 ? "Нажми клавишу для бинда (ESC — отмена)" : "ЛКМ — вкл/выкл  |  ПКМ — настройки  |  СКМ — бинд  |  ESC — закрыть";
-            g.drawCenteredString(font, hint, width / 2, height - 14, 0xFFD4C8EF);
+            g.drawString(font, "v1.21.11  •  FABRIC", sx + 14, top + 440, 0xFF68748A, false);
+            // Content header
+            g.drawString(font, GROUP_NAMES[selectedGroup], x + 20, top + 17, 0xFFFFFFFF, true);
+            g.drawString(font, "Управление модулями и настройками", x + 20, top + 34, 0xFF929DB2, false);
+            g.fill(x + 18, top + 55, x + w - 18, top + 56, 0xFF303747);
+            int shown = 0;
+            for (int index : GROUPS[selectedGroup]) if (visibleModule(index)) shown++;
+            g.drawString(font, "МОДУЛИ  /  " + shown, x + 20, top + 64, 0xFF7F8BA2, false);
+            int row = 0;
+            for (int index : GROUPS[selectedGroup]) {
+                if (!visibleModule(index)) continue;
+                int y = rowY(row++);
+                if (y + ROW > height - 44) break;
+                boolean hover = mx >= x + 12 && mx < x + w - 12 && my >= y && my < y + ROW - 3;
+                boolean enabled = ON[index];
+                g.fill(x + 12, y, x + w - 12, y + ROW - 3, hover ? 0xFF252D3D : 0xFF191F2B);
+                g.fill(x + 22, y + 9, x + 24, y + ROW - 12, enabled ? ACCENT : 0xFF414B5E);
+                g.drawString(font, SHORT_NAMES[index], x + 34, y + 7, enabled ? 0xFFF4F2FF : 0xFFD0D6E2, false);
+                g.drawString(font, "BIND  " + bindName(index) + "   •   ПКМ: настройки   •   СКМ: бинд", x + 34, y + 19, 0xFF778399, false);
+                int tx = x + w - 76, ty = y + 9;
+                g.fill(tx, ty, tx + 48, ty + 16, enabled ? 0xFF51427A : 0xFF303949);
+                g.fill(enabled ? tx + 34 : tx + 3, ty + 3, enabled ? tx + 45 : tx + 14, ty + 13, enabled ? 0xFFE9E1FF : 0xFF8A96AA);
+            }
+            if (shown == 0) g.drawCenteredString(font, "Ничего не найдено — измени запрос", x + w / 2, top + 112, 0xFF929DB2);
+            String hint = waitingBindIndex >= 0 ? "НАЖМИ КЛАВИШУ ДЛЯ БИНДА  •  ESC — ОТМЕНА" : "ЛКМ — ВКЛ/ВЫКЛ     ПКМ — НАСТРОЙКИ     СКМ — БИНД     ESC — ВЫХОД";
+            g.drawCenteredString(font, hint, width / 2, height - 18, 0xFF929DB2);
             super.render(g, mx, my, delta);
         }
 
@@ -1646,7 +1681,7 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             addRenderableWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x,height-45,290,20).build());
         }
-        @Override public void render(GuiGraphics g,int mx,int my,float delta) { g.fill(0,0,width,height,0xCC101016); g.drawCenteredString(font,"Настройки: "+NAMES[module],width/2,25,0xFFFFFFFF); super.render(g,mx,my,delta); }
+        @Override public void render(GuiGraphics g,int mx,int my,float delta) { drawSettingsFrame(g, width, height, font, "PUPS VISUAL  /  "+NAMES[module], "Настройки модуля"); super.render(g,mx,my,delta); }
         @Override public boolean isPauseScreen(){return false;}
     }
 
@@ -1673,7 +1708,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 kaSwing=!kaSwing; b.setMessage(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
             }).bounds(x,y,290,20).build()); y+=27;
             addRenderableWidget(Button.builder(Component.literal("Ротация: " + rotationName()), b -> {
-                kaRotation=(kaRotation+1)%6; b.setMessage(Component.literal("Ротация: " + rotationName()));
+                kaRotation=(kaRotation+1)%5; b.setMessage(Component.literal("Ротация: " + rotationName()));
             }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> { kaCritOnly=!kaCritOnly; b.setMessage(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ"))); }).bounds(x,y,290,20).build()); y+=25;
             addRenderableWidget(Button.builder(Component.literal("HolyTime: " + (kaHolyTimeCompat ? "совместимость ВКЛ" : "ВЫКЛ")), b -> {
@@ -1695,15 +1730,14 @@ public class PupsVisualClient implements ClientModInitializer {
             }).bounds(x,y,290,20).build()); y+=27;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());
         }
-        private String rotationName() { return switch (kaRotation) { case 0 -> "Мгновенная"; case 1 -> "Быстрая"; case 2 -> "Плавная"; case 3 -> "Ручная"; case 4 -> "Свободная"; default -> "HolyTime (плавная)"; }; }
+        private String rotationName() { return switch (kaRotation) { case 0 -> "Мгновенная"; case 1 -> "Быстрая"; case 2 -> "Плавная"; case 3 -> "Ручная"; default -> "Свободная (без автонаведения)"; }; }
         private void addRenderableableFov(int x,int y) {
             addRenderableWidget(Button.builder(Component.literal("Угол обзора: " + (int)kaFov), b -> {
                 kaFov = kaFov >= 360 ? 60 : kaFov + 60; b.setMessage(Component.literal("Угол обзора: " + (int)kaFov));
             }).bounds(x,y,290,20).build());
         }
         @Override public void render(GuiGraphics g,int mx,int my,float delta) {
-            g.fill(0,0,width,height,0xCC101016);
-            g.drawCenteredString(font,"Килл-аура — настройки",width/2,32,0xFFFFFFFF);
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Параметры поведения и условий атаки");
             super.render(g,mx,my,delta);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -1766,10 +1800,7 @@ public class PupsVisualClient implements ClientModInitializer {
             return super.mouseClicked(event, doubleClick);
         }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
-            g.fill(0, 0, width, height, 0xCC101016);
-            g.fill(width / 2 - 180, 30, width / 2 + 180, height - 20, 0xEE171D29);
-            g.fill(width / 2 - 180, 30, width / 2 + 180, 33, 0xFF65B8FF);
-            g.drawCenteredString(font, "SERVER HELPER / ITEM BINDS", width / 2, 40, 0xFFFFFFFF);
+            drawSettingsFrame(g, width, height, font, "SERVER HELPER  /  ITEM BINDS", "Настрой бинды предметов и список друзей");
             g.drawCenteredString(font, "Бинд выбирает предмет на панели и использует его", width / 2, height - 14, 0xFFB8C5D8);
             super.render(g, mx, my, delta);
         }
@@ -1791,8 +1822,7 @@ public class PupsVisualClient implements ClientModInitializer {
                     .bounds(x, y, 290, 20).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float d) {
-            g.fill(0, 0, width, height, 0xCC101016);
-            g.drawCenteredString(font, "TriggerBot — автоатака цели под прицелом", width / 2, 45, 0xFFFFFFFF);
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  TRIGGER BOT", "Автоматизация атаки цели под прицелом");
             super.render(g, mx, my, d);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -1809,10 +1839,7 @@ public class PupsVisualClient implements ClientModInitializer {
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x, y, 290, 20).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float d) {
-            g.fill(0, 0, width, height, 0xCC101016);
-            g.fill(width / 2 - 160, 18, width / 2 + 160, height - 18, 0xEE171D29);
-            g.fill(width / 2 - 160, 18, width / 2 + 160, 21, 0xFF65B8FF);
-            g.drawCenteredString(font, "AIM ASSIST / SETTINGS", width / 2, 45, 0xFFFFFFFF);
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  AIM ASSIST", "Параметры наведения");
             super.render(g, mx, my, d);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -1829,8 +1856,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 .bounds(width/2-140,height/2+20,280,20).build());
         }
         @Override public void render(GuiGraphics g,int mx,int my,float delta) {
-            g.fill(0,0,width,height,0xCC101016);
-            g.drawCenteredString(font,"Аир-стак — заморозка движения и гравитации",width/2,height/2-45,0xFFFFFFFF);
+            drawSettingsFrame(g, width, height, font, "MOVEMENT  /  AIR STUCK", "Управление заморозкой движения и гравитации");
             super.render(g,mx,my,delta);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -1858,14 +1884,23 @@ public class PupsVisualClient implements ClientModInitializer {
                 .bounds(x, y, 300, 20).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
-            g.fill(0, 0, width, height, 0xCC101016);
-            g.fill(width / 2 - 170, 35, width / 2 + 170, height - 25, 0xEE171D29);
-            g.fill(width / 2 - 170, 35, width / 2 + 170, 38, 0xFF65B8FF);
-            g.drawCenteredString(font, "MACE HELPER  /  KEYBIND", width / 2, 46, 0xFFFFFFFF);
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  MACE HELPER", "Назначение клавиш и поведение булавы");
             g.drawCenteredString(font, "Бинд может быть назначен на любую клавишу или кнопку мыши", width / 2, 165, 0xFFB8C5D8);
             super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
+    }
+
+    private static void drawSettingsFrame(GuiGraphics g, int width, int height, net.minecraft.client.gui.Font font, String title, String subtitle) {
+        g.fill(0, 0, width, height, 0xE9090B12);
+        int left = width / 2 - 190, right = width / 2 + 190;
+        int top = 22, bottom = height - 18;
+        g.fill(left + 4, top + 4, right + 4, bottom + 4, 0x66000000);
+        g.fill(left, top, right, bottom, 0xFF11141E);
+        g.fill(left, top, right, top + 3, 0xFFA78BFA);
+        g.drawCenteredString(font, title, width / 2, 34, 0xFFFFFFFF);
+        g.drawCenteredString(font, subtitle, width / 2, 48, 0xFF929DB2);
+        g.fill(left + 18, 64, right - 18, 65, 0xFF303747);
     }
 
     private static String autoSwapModeName() { return switch(autoSwapMode) { case 1 -> "Мечи"; case 2 -> "Тотемы"; case 3 -> "Эндер-жемчуг"; case 4 -> "Щиты"; case 5 -> "Талисманы/сферы"; case 6 -> "Любой предмет"; default -> "Тот же тип предмета"; }; }
@@ -1949,70 +1984,26 @@ final class AspectRatio {
     }
 }
 
-/**
- * Fabric/Mojmap adaptation of the uploaded HolyTimeRotationController.
- * Uses ordinary player yaw/pitch updates; no packet spoofing or anti-cheat bypass.
- */
 final class HolyTimeRotationController {
-    private static final float YAW_SPEED = 120.0F;
-    private static final float PITCH_SPEED = 90.0F;
-    private static final float MACE_SPEED_MULTIPLIER = 1.25F;
-
     private HolyTimeRotationController() {}
-
-    static boolean update(Minecraft mc, LivingEntity entity) {
-        if (mc == null || mc.player == null || mc.level == null
-                || entity == null || !entity.isAlive()) {
-            reset();
-            return false;
-        }
-
-        Player player = mc.player;
-        var box = entity.getBoundingBox();
-        double contractXZ = Math.min(entity.getBbWidth() * 0.16D, 0.09D);
-        double contractY = Math.min(entity.getBbHeight() * 0.10D, 0.15D);
-
-        double minX = box.minX + contractXZ, maxX = box.maxX - contractXZ;
-        double minY = box.minY + contractY, maxY = box.maxY - contractY;
-        double minZ = box.minZ + contractXZ, maxZ = box.maxZ - contractXZ;
-        if (minX > maxX) minX = maxX = (box.minX + box.maxX) * 0.5D;
-        if (minY > maxY) minY = maxY = (box.minY + box.maxY) * 0.5D;
-        if (minZ > maxZ) minZ = maxZ = (box.minZ + box.maxZ) * 0.5D;
-
-        Vec3 eye = player.getEyePosition();
-        Vec3 velocity = entity.getDeltaMovement().scale(0.15D);
-        double pointX = clamp(entity.getX() + velocity.x, minX, maxX);
-        double pointY = clamp(entity.getY() + entity.getBbHeight() * 0.66D + velocity.y, minY, maxY);
-        double pointZ = clamp(entity.getZ() + velocity.z, minZ, maxZ);
-
-        double dx = pointX - eye.x, dy = pointY - eye.y, dz = pointZ - eye.z;
-        double horizontal = Math.hypot(dx, dz);
-        if (dx * dx + dy * dy + dz * dz < 1.0E-8D) return false;
-
-        float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-        float targetPitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(dy, horizontal)), -89.0F, 89.0F);
-        float multiplier = player.getMainHandItem().is(Items.MACE) ? MACE_SPEED_MULTIPLIER : 1.0F;
-
-        float yawStep = YAW_SPEED * multiplier / 20.0F;
-        float pitchStep = PITCH_SPEED * multiplier / 20.0F;
-        float yawDelta = Mth.wrapDegrees(targetYaw - player.getYRot());
-        float nextYaw = player.getYRot() + Mth.clamp(yawDelta, -yawStep, yawStep);
-        float nextPitch = player.getXRot() + Mth.clamp(targetPitch - player.getXRot(), -pitchStep, pitchStep);
-
-        player.setYRot(Mth.wrapDegrees(nextYaw));
-        player.setXRot(Mth.clamp(nextPitch, -89.0F, 89.0F));
-        player.yRotO = player.getYRot();
-        player.xRotO = player.getXRot();
-        return Math.abs(Mth.wrapDegrees(targetYaw - player.getYRot())) <= 3.0F
-                && Math.abs(targetPitch - player.getXRot()) <= 3.0F;
+    static float wrapDegrees(float angle) {
+        angle %= 360.0f;
+        if (angle >= 180.0f) angle -= 360.0f;
+        if (angle < -180.0f) angle += 360.0f;
+        return angle;
     }
-
-    static void reset() {
-        // No persistent rotation state; the next manual mouse input remains authoritative.
+    static float approach(float current, float target, float maxStep) {
+        float delta = wrapDegrees(target - current);
+        float step = Math.max(0.0f, Math.min(Math.abs(delta), Math.abs(maxStep)));
+        return wrapDegrees(current + Math.copySign(step, delta));
     }
-
-    private static double clamp(double value, double min, double max) {
-        return Math.max(min, Math.min(max, value));
+    static float yawTo(double fromX, double fromZ, double toX, double toZ) {
+        return wrapDegrees((float)(Math.toDegrees(Math.atan2(toZ - fromZ, toX - fromX)) - 90.0));
+    }
+    static float pitchTo(double fromX, double fromY, double fromZ, double toX, double toY, double toZ) {
+        double dx = toX - fromX, dy = toY - fromY, dz = toZ - fromZ;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        return (float)-Math.toDegrees(Math.atan2(dy, horizontal));
     }
 }
 
