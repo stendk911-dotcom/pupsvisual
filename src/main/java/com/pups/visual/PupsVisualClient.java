@@ -200,6 +200,10 @@ public class PupsVisualClient implements ClientModInitializer {
         PupsModuleRewrites.initialize();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            // Replace the vanilla title screen with the PupsVisual branded menu.
+            if (client.screen instanceof net.minecraft.client.gui.screens.TitleScreen) {
+                client.setScreen(new BrandMainMenu());
+            }
             while (guiKey.consumeClick()) {
                 if (client.screen == null) client.setScreen(new Menu());
             }
@@ -1543,6 +1547,115 @@ public class PupsVisualClient implements ClientModInitializer {
             int healthHeight = (int) ((bottomY - topY) * health);
             g.fill(x1 - 3, bottomY - healthHeight, x1 - 1, bottomY, healthColor);
         }
+    }
+
+    /**
+     * Minimal PupsVisual title screen inspired by the supplied reference:
+     * dark navy background, restrained violet accents and a centered VP mark.
+     */
+    private static final class BrandMainMenu extends Screen {
+        private static final int ACCENT = 0xFF9A8BFF;
+        private static final int BUTTON = 0xFF22283B;
+        private static final int BUTTON_HOVER = 0xFF303852;
+        private static final String[] LABELS = {
+            "Singleplayer", "Multiplayer", "Account Manager", "Settings", "Quit"
+        };
+        private static final String[] ICONS = {"◉", "◎", "♟", "⚙", "⏻"};
+
+        BrandMainMenu() {
+            super(Component.literal("PupsVisual — Пупс-Победа"));
+        }
+
+        private int menuWidth() { return 174; }
+        private int buttonHeight() { return 30; }
+        private int firstButtonY() { return height / 2 - 85; }
+        private int buttonX() { return (width - menuWidth()) / 2; }
+        private int buttonY(int index) {
+            return firstButtonY() + index * 39 + (index == 4 ? 0 : 0);
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+            // Deep navy base with a subtle central violet glow made from soft bands.
+            g.fill(0, 0, width, height, 0xFF0B0E18);
+            g.fill(width / 2 - 250, 0, width / 2 + 250, height, 0xFF0E1220);
+            g.fill(width / 2 - 170, 0, width / 2 + 170, height, 0xFF101426);
+
+            int cx = width / 2;
+            int logoY = Math.max(20, height / 2 - 207);
+            // Custom geometric VP monogram.
+            g.fill(cx - 36, logoY + 2, cx + 36, logoY + 10, 0xFF252D4B);
+            g.fill(cx - 36, logoY + 2, cx - 28, logoY + 62, 0xFF252D4B);
+            g.fill(cx + 28, logoY + 2, cx + 36, logoY + 62, 0xFF252D4B);
+            g.fill(cx - 28, logoY + 54, cx + 28, logoY + 62, 0xFF252D4B);
+            g.fill(cx - 19, logoY + 17, cx + 19, logoY + 25, ACCENT);
+            g.fill(cx + 11, logoY + 17, cx + 19, logoY + 43, ACCENT);
+            g.fill(cx - 12, logoY + 36, cx + 19, logoY + 44, ACCENT);
+            g.fill(cx - 12, logoY + 36, cx - 4, logoY + 52, ACCENT);
+            g.drawCenteredString(font, "VP", cx, logoY + 19, 0xFFE7E5FF);
+            g.drawCenteredString(font, "ПУПС-ПОБЕДА", cx, logoY + 76, 0xFFB9C1D8);
+            g.drawCenteredString(font, "P U P S  V I S U A L", cx, logoY + 91, 0xFF69748F);
+
+            for (int i = 0; i < LABELS.length; i++) {
+                int x = buttonX();
+                int y = buttonY(i);
+                boolean hover = mouseX >= x && mouseX <= x + menuWidth()
+                    && mouseY >= y && mouseY <= y + buttonHeight();
+                g.fill(x, y, x + menuWidth(), y + buttonHeight(),
+                    hover ? BUTTON_HOVER : BUTTON);
+                g.fill(x, y, x + menuWidth(), y + 1, hover ? ACCENT : 0xFF303951);
+                int textColor = i == 4 ? 0xFFFFA0A8 : 0xFFE4E8F4;
+                g.drawString(font, ICONS[i], x + 13, y + 10,
+                    i == 4 ? 0xFFFF8795 : ACCENT, false);
+                g.drawCenteredString(font, LABELS[i], cx + 8, y + 10, textColor);
+            }
+            super.render(g, mouseX, mouseY, delta);
+        }
+
+        @Override
+        public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
+            if (event.button() != 0) return super.mouseClicked(event, doubleClick);
+            int mx = (int) event.x();
+            int my = (int) event.y();
+            for (int i = 0; i < LABELS.length; i++) {
+                int x = buttonX(), y = buttonY(i);
+                if (mx < x || mx > x + menuWidth() || my < y || my > y + buttonHeight()) continue;
+                Minecraft mc = Minecraft.getInstance();
+                switch (i) {
+                    case 0 -> mc.setScreen(new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(this));
+                    case 1 -> mc.setScreen(new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(this));
+                    case 2 -> mc.setScreen(new AccountInfoScreen(this));
+                    case 3 -> mc.setScreen(new net.minecraft.client.gui.screens.OptionsScreen(this, mc.options));
+                    case 4 -> mc.stop();
+                }
+                return true;
+            }
+            return super.mouseClicked(event, doubleClick);
+        }
+
+        @Override public boolean isPauseScreen() { return false; }
+    }
+
+    private static final class AccountInfoScreen extends Screen {
+        private final Screen parent;
+        AccountInfoScreen(Screen parent) {
+            super(Component.literal("Account Manager"));
+            this.parent = parent;
+        }
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+            g.fill(0, 0, width, height, 0xFF0B0E18);
+            g.fill(width / 2 - 150, height / 2 - 65, width / 2 + 150, height / 2 + 65, 0xFF171D2D);
+            g.drawCenteredString(font, "ACCOUNT MANAGER", width / 2, height / 2 - 38, 0xFFE7E5FF);
+            g.drawCenteredString(font, "Управление Microsoft-аккаунтами выполняется", width / 2, height / 2 - 8, 0xFFB9C1D8);
+            g.drawCenteredString(font, "через официальный Minecraft Launcher.", width / 2, height / 2 + 7, 0xFFB9C1D8);
+            super.render(g, mouseX, mouseY, delta);
+        }
+        @Override protected void init() {
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
+                .bounds(width / 2 - 70, height / 2 + 28, 140, 22).build());
+        }
+        @Override public boolean isPauseScreen() { return false; }
     }
 
     public static class Menu extends Screen {
