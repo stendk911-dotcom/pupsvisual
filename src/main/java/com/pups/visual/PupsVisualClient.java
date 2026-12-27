@@ -60,7 +60,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double gammaValue = 100.0;
     public static double espRange = 60.0;
     public static double fastExpRadius = 8.0;
-    public static double kaRange = 3.0;
+    public static double kaRange = 3.5;
     public static double kaFov = 360.0;
     public static double kaCharge = 0.9;
     public static int kaTarget = 0;
@@ -137,6 +137,76 @@ public class PupsVisualClient implements ClientModInitializer {
             Files.write(profilesFile(), LOCAL_PROFILES);
             Files.writeString(activeProfileFile(), activeLocalProfile == null ? "" : activeLocalProfile);
         } catch (Exception e) { msg("Не удалось сохранить локальные профили"); }
+    }
+
+    /** Applies a local/offline identity to the current client session.
+     * This works on offline-mode servers only; online-mode servers require Microsoft auth.
+     */
+    private static boolean applyLocalProfile(String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_]{3,16}")) return false;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            Class<?> userClass = Class.forName("net.minecraft.client.User");
+            java.util.UUID offlineUuid = java.util.UUID.nameUUIDFromBytes(
+                ("OfflinePlayer:" + name).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            Object user = null;
+            for (java.lang.reflect.Constructor<?> ctor : userClass.getDeclaredConstructors()) {
+                Class<?>[] types = ctor.getParameterTypes();
+                Object[] args = new Object[types.length];
+                int stringIndex = 0;
+                boolean supported = true;
+                for (int i = 0; i < types.length; i++) {
+                    Class<?> type = types[i];
+                    if (type == String.class) {
+                        args[i] = switch (stringIndex++) {
+                            case 0 -> name;
+                            case 1 -> offlineUuid.toString();
+                            case 2 -> "";
+                            default -> "";
+                        };
+                    } else if (type == java.util.Optional.class) {
+                        args[i] = java.util.Optional.empty();
+                    } else if (type == java.util.UUID.class) {
+                        args[i] = offlineUuid;
+                    } else if (type.isEnum()) {
+                        Object[] constants = type.getEnumConstants();
+                        Object chosen = constants.length == 0 ? null : constants[0];
+                        for (Object constant : constants) {
+                            if (constant.toString().equalsIgnoreCase("LEGACY")) { chosen = constant; break; }
+                        }
+                        args[i] = chosen;
+                    } else {
+                        supported = false;
+                        break;
+                    }
+                }
+                if (!supported || stringIndex == 0) continue;
+                try {
+                    ctor.setAccessible(true);
+                    user = ctor.newInstance(args);
+                    break;
+                } catch (ReflectiveOperationException ignored) { }
+            }
+            if (user == null) return false;
+            for (Class<?> c = mc.getClass(); c != null; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                    if (field.getType() == userClass) {
+                        field.setAccessible(true);
+                        field.set(mc, user);
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static String randomLocalName() {
+        java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
+        String candidate;
+        do { candidate = "Pups" + random.nextInt(100000, 1000000); }
+        while (LOCAL_PROFILES.contains(candidate));
+        return candidate;
     }
     private static void loadFriends() {
         try { if (Files.exists(friendsFile())) { FRIENDS.clear(); for (String line : Files.readAllLines(friendsFile())) if (line.matches("[A-Za-z0-9_]{1,16}")) FRIENDS.add(line.toLowerCase(Locale.ROOT)); } } catch (Exception ignored) {}
@@ -226,6 +296,7 @@ public class PupsVisualClient implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_CHAT.register(this::onChat);
         loadFriends();
         loadLocalProfiles();
+        if (!activeLocalProfile.isEmpty()) applyLocalProfile(activeLocalProfile);
         PupsModuleRewrites.initialize();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -904,11 +975,17 @@ public class PupsVisualClient implements ClientModInitializer {
 
             Vec3 toTarget = entity.getBoundingBox().getCenter().subtract(eye);
             if (toTarget.lengthSqr() < 1.0E-6) continue;
-            double dot = Math.max(-1.0, Math.min(1.0, look.dot(toTarget.normalize())));
-            double angle = Math.toDegrees(Math.acos(dot));
-            if (angle > halfFov) continue;
+            double angle;
+            if (kaFov >= 359.9) {
+                // Свободный режим: полный обзор, выбор ближайшей валидной цели.
+                angle = 0.0;
+            } else {
+                double dot = Math.max(-1.0, Math.min(1.0, look.dot(toTarget.normalize())));
+                angle = Math.toDegrees(Math.acos(dot));
+                if (angle > halfFov) continue;
+            }
 
-            // Приоритет: ближайшая цель; при одинаковой дистанции — та, что ближе к центру взгляда.
+            // Приоритет: ближайшая цель; при равной дистанции — меньший угол.
             if (distance < bestDistance || (Math.abs(distance - bestDistance) < 0.05 && angle < bestAngle)) {
                 best = entity;
                 bestDistance = distance;
@@ -1712,20 +1789,23 @@ public class PupsVisualClient implements ClientModInitializer {
 
             addRenderableWidget(Button.builder(Component.literal("Создать профиль"), b -> createProfile())
                 .bounds(cx - 112, height / 2 - 62, 224, 22).build());
+            addRenderableWidget(Button.builder(Component.literal("⚡ Автосоздать случайный ник"), b -> autoCreateProfile())
+                .bounds(cx - 112, height / 2 - 35, 224, 22).build());
 
-            int visible = Math.min(LOCAL_PROFILES.size(), 6);
+            int visible = Math.min(LOCAL_PROFILES.size(), 5);
             for (int i = 0; i < visible; i++) {
                 final String profile = LOCAL_PROFILES.get(i);
                 String label = (profile.equals(activeLocalProfile) ? "✓  " : "    ") + profile;
                 addRenderableWidget(Button.builder(Component.literal(label), b -> {
                     activeLocalProfile = profile;
                     saveLocalProfiles();
-                    status = "Выбран профиль: " + profile;
+                    boolean applied = applyLocalProfile(profile);
+                    status = applied ? "Активен ник: " + profile : "Выбран профиль, но сессию применить не удалось";
                     rebuildWidgets();
-                }).bounds(cx - 112, height / 2 - 30 + i * 27, 224, 22).build());
+                }).bounds(cx - 112, height / 2 - 5 + i * 27, 224, 22).build());
             }
 
-            int actionY = height / 2 - 30 + visible * 27;
+            int actionY = height / 2 - 5 + visible * 27;
             addRenderableWidget(Button.builder(Component.literal("Удалить выбранный"), b -> {
                 if (activeLocalProfile.isEmpty()) { status = "Сначала выбери профиль"; return; }
                 LOCAL_PROFILES.remove(activeLocalProfile);
@@ -1751,8 +1831,19 @@ public class PupsVisualClient implements ClientModInitializer {
             LOCAL_PROFILES.add(name);
             activeLocalProfile = name;
             saveLocalProfiles();
-            status = "Создан и выбран профиль: " + name;
+            boolean applied = applyLocalProfile(name);
+            status = applied ? "Создан и применён ник: " + name : "Профиль создан; не удалось применить сессию";
             nameField.setValue("");
+            rebuildWidgets();
+        }
+
+        private void autoCreateProfile() {
+            String name = randomLocalName();
+            LOCAL_PROFILES.add(name);
+            activeLocalProfile = name;
+            saveLocalProfiles();
+            boolean applied = applyLocalProfile(name);
+            status = applied ? "Автоник создан и применён: " + name : "Автоник создан, но сессия не применена";
             rebuildWidgets();
         }
 
@@ -1765,7 +1856,7 @@ public class PupsVisualClient implements ClientModInitializer {
             g.drawCenteredString(font, "Локальные профили: " + LOCAL_PROFILES.size(), width / 2, height / 2 - 119, 0xFF9A8BFF);
             if (LOCAL_PROFILES.isEmpty()) g.drawCenteredString(font, "Пока нет профилей — создай первый", width / 2, height / 2 + 2, 0xFFB9C1D8);
             g.drawCenteredString(font, status, width / 2, height - 53, 0xFFB9C1D8);
-            g.drawCenteredString(font, "Профили хранятся локально и не являются Microsoft-аккаунтами.", width / 2, height - 17, 0xFF78839D);
+            g.drawCenteredString(font, "Ник применяется как offline-профиль; работает на серверах без online-mode.", width / 2, height - 17, 0xFF78839D);
             super.render(g, mouseX, mouseY, delta);
         }
 
@@ -2041,7 +2132,7 @@ public class PupsVisualClient implements ClientModInitializer {
             addRenderableWidget(Button.builder(Component.literal("Ротация: HolyTime (единственная)"), b -> {})
                     .bounds(x, y, 300, 22).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Дальность: " + fmt(kaRange)), b -> {
-                kaRange = kaRange >= 4.0 ? 3.0 : Math.min(4.0, kaRange + 0.25);
+                kaRange = kaRange >= 3.5 ? 3.0 : Math.min(3.5, kaRange + 0.25);
                 b.setMessage(Component.literal("Дальность: " + fmt(kaRange)));
             }).bounds(x, y, 300, 22).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Тип целей: " + tgtName()), b -> {
