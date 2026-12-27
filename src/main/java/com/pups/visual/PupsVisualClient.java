@@ -1625,7 +1625,7 @@ public class PupsVisualClient implements ClientModInitializer {
                     case 0 -> mc.setScreen(new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(this));
                     case 1 -> mc.setScreen(new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(this));
                     case 2 -> mc.setScreen(new AccountInfoScreen(this));
-                    case 3 -> mc.setScreen(new net.minecraft.client.gui.screens.OptionsScreen(this, mc.options));
+                    case 3 -> mc.setScreen(new net.minecraft.client.gui.screens.options.OptionsScreen(this, mc.options));
                     case 4 -> mc.stop();
                 }
                 return true;
