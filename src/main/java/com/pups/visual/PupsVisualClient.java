@@ -67,15 +67,22 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean kaSwing = true;
     public static boolean kaNoEat = true;
     public static boolean kaNoWalls = true;
-    public static int kaRotation = 4; // 0 мгновенная, 1 быстрая, 2 плавная, 3 ручная, 4 свободная
     public static boolean kaCritOnly = false;
-    public static boolean kaHolyTimeCompat = false;
     public static boolean tagsEnabled = false;
     public static boolean autoSwapEnabled = false;
     private static String lastHeldCategory = "";
     public static int autoSwapMode = 0; // 0 same category, 1 swords, 2 totem, 3 pearls, 4 shield, 5 talisman/sphere, 6 any
     public static boolean autoMace = false;
     public static boolean maxMaceDamage = false;
+    public static boolean maceDamageBoost = true;
+    public static boolean maceAutoEquip = true;
+    public static boolean maceKeepAfterFall = false;
+    public static boolean maceAssistAuraAim = true;
+    public static boolean maceClearObstacles = true;
+    private static boolean maceLaunchRequested = false;
+    private static long maceLaunchDeadline = 0L;
+    private static float maceSavedPitch = 0.0f;
+    private static int maceWindSlot = -1;
     private static int previousMaceSlot = -1;
     private static boolean maceSlotSelected = false;
     public static int chSize = 4;
@@ -146,7 +153,11 @@ public class PupsVisualClient implements ClientModInitializer {
     private static int waitingBindIndex = -1;
     private static String waitingItemBindName = null;
     private static String waitingServerBindName = null;
-    private static final String[] SERVER_ITEMS = {"дезориентация", "явная пыль", "снежок заморозка", "заряд ветра", "трапка", "эндер жемчуг"};
+    private static final String[] SERVER_ITEMS = {
+        "дезориентация", "явная пыль", "снежок", "заряд ветра", "трапка", "эндер жемчуг",
+        "божья аура", "пласт", "огненный смерч", "взрывная трапка", "обычная трапка",
+        "стан", "взрывная штучка", "ком снега"
+    };
     private static final String[] SHORT_NAMES = {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
@@ -166,6 +177,13 @@ public class PupsVisualClient implements ClientModInitializer {
         if (i == 20) tagsEnabled = ON[20];
         if (i == 21) autoSwapEnabled = ON[21];
         if (i == 23) applyOptimizer(ON[23]);
+        if (i == 16 && !ON[16]) {
+            cancelMaceLaunch(mc, true);
+            if (mc.player != null && maceSlotSelected && previousMaceSlot >= 0 && !maceKeepAfterFall)
+                selectSlot(mc.player, previousMaceSlot);
+            maceSlotSelected = false;
+            previousMaceSlot = -1;
+        }
         if (mc.options == null) return;
         if (i == 3) mc.options.gamma().set(ON[3] ? gammaValue : 1.0);
     }
@@ -247,7 +265,6 @@ public class PupsVisualClient implements ClientModInitializer {
             }
 
             if (autoSwapEnabled && client.screen == null) updateAutoSwap(client);
-            // Automatic mace switching is disabled in this safe build.
             for (Map.Entry<String, Integer> e : serverBinds.entrySet()) {
                 boolean pressed = client.screen == null && isBindPressed(e.getValue());
                 boolean was = serverBindState.getOrDefault(e.getKey(), false);
@@ -296,7 +313,12 @@ public class PupsVisualClient implements ClientModInitializer {
                     target = findTarget(client);
                     aimGuideTarget = target;
                     aimGuideVisible = target != null;
-                    attackAuraTarget(client, target);
+                    if (target != null) {
+                        // HolyTime-style aim is the only rotation path. It changes view angles,
+                        // never player position or velocity; AirStuck owns movement state below.
+                        HolyTimeRotationController.rotate(client.player, target, maceAssistAuraAim && maceSlotSelected);
+                        attackAuraTarget(client, target);
+                    }
                 }
                 if (ON[14] || ON[15]) runPvPAssist(client);
                 else {
@@ -304,7 +326,12 @@ public class PupsVisualClient implements ClientModInitializer {
                     triggerTrainerStatus = "PvPAssist disabled";
                     if (!ON[11]) { aimGuideTarget = null; aimGuideVisible = false; }
                 }
-                if (ON[16]) updateMaceSelection(client);
+                if (ON[16]) {
+                    updateMaceHelper(client);
+                    updateMaceSelection(client);
+                } else {
+                    cancelMaceLaunch(client, false);
+                }
             } else {
                 aimGuideTarget = null;
                 aimGuideVisible = false;
@@ -328,6 +355,14 @@ public class PupsVisualClient implements ClientModInitializer {
                 g.fill(4, 4, 18 + tw, 20, 0xCC15151A);
                 g.fill(4, 4, 6, 20, visualColor);
                 g.drawString(mc.font, wm, 10, 8, 0xFFFFFFFF, true);
+            }
+            if (ON[16]) {
+                String maceStatus = maceLaunchRequested ? "MACE  /  AIMING" : maceSlotSelected ? "MACE  /  READY" : "MACE  /  ACTIVE";
+                int mw = mc.font.width(maceStatus);
+                int my = h - 34;
+                g.fill(w - mw - 18, my - 3, w - 5, my + 12, 0xBB11141E);
+                g.fill(w - mw - 18, my - 3, w - 5, my - 2, 0xFFA78BFA);
+                g.drawString(mc.font, maceStatus, w - mw - 12, my, 0xFFFFFFFF, true);
             }
             if (ON[2]) {
                 int ay = 4;
@@ -430,7 +465,7 @@ public class PupsVisualClient implements ClientModInitializer {
             return;
         }
         if (action.equals("clear")) {
-            binds.clear(); itemBinds.clear(); msg("Все привязки удалены");
+            binds.clear(); itemBinds.clear(); bindState.clear(); itemBindState.clear(); msg("Все привязки удалены");
             return;
         }
         if (action.equals("remove")) {
@@ -551,16 +586,29 @@ public class PupsVisualClient implements ClientModInitializer {
     private static void useItemByName(String name) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
-        for (int i = 0; i < 9; i++) {
+        if (name.equalsIgnoreCase("windcharge") || name.equalsIgnoreCase("заряд ветра")) {
+            startMaceLaunch(mc);
+            return;
+        }
+        for (int i = 0; i < mc.player.getInventory().getContainerSize(); i++) {
             ItemStack stack = mc.player.getInventory().getItem(i);
             if (!stack.isEmpty()) {
                 String n = stack.getHoverName().getString().toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
                 String query = name.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+                String itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().toLowerCase(Locale.ROOT);
                 boolean matches = name.equalsIgnoreCase("mace") ? stack.is(Items.MACE)
                         : name.equalsIgnoreCase("эндер жемчуг") ? stack.is(Items.ENDER_PEARL)
-                        : n.contains(query) || query.contains(n);
+                        : name.equalsIgnoreCase("снежок") ? stack.is(Items.SNOWBALL)
+                        : name.equalsIgnoreCase("заряд ветра") ? stack.is(Items.WIND_CHARGE)
+                        : n.contains(query) || query.contains(n) || itemId.contains(query);
                 if (matches) {
-                    selectSlot(mc.player, i);
+                    int selected = mc.player.getInventory().getSelectedSlot();
+                    if (i >= 9 && mc.gameMode != null) {
+                        mc.gameMode.handleInventoryMouseClick(mc.player.inventoryMenu.containerId,
+                                i, selected, net.minecraft.world.inventory.ClickType.SWAP, mc.player);
+                    } else if (i < 9) {
+                        selectSlot(mc.player, i);
+                    }
                     // Mace has no right-click use action: the helper selects its hotbar slot.
                     if (stack.is(Items.MACE)) {
                         mc.player.displayClientMessage(Component.literal("Булава выбрана"), true);
@@ -738,6 +786,10 @@ public class PupsVisualClient implements ClientModInitializer {
             }
         }
 
+        boolean isHolding() {
+            return frozen;
+        }
+
         private void reset() {
             sessionPlayer = null;
             freezePosition = Vec3.ZERO;
@@ -821,7 +873,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (toTarget.lengthSqr() < 1.0E-6) continue;
             double dot = Math.max(-1.0, Math.min(1.0, look.dot(toTarget.normalize())));
             double angle = Math.toDegrees(Math.acos(dot));
-            if (kaRotation != 4 && angle > halfFov) continue;
+            if (angle > halfFov) continue;
 
             // Приоритет: ближайшая цель; при одинаковой дистанции — та, что ближе к центру взгляда.
             if (distance < bestDistance || (Math.abs(distance - bestDistance) < 0.05 && angle < bestAngle)) {
@@ -874,7 +926,8 @@ public class PupsVisualClient implements ClientModInitializer {
             return;
         }
 
-        if (ON[15]) {
+        // KillAura owns rotation while active; AimAssist must not overwrite HolyTime angles.
+        if (ON[15] && !ON[11]) {
             aimGuideTarget = targetPlayer;
             aimGuideVisible = true;
             smoothPvPAim(mc, targetPlayer);
@@ -955,9 +1008,15 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.player == null || mc.gameMode == null || target == null || !target.isAlive()) return;
         if (!isValidAuraTarget(mc, target)) return;
         if (kaNoWalls && !mc.player.hasLineOfSight(target)) return;
+        Vec3 aimVector = target.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
+        if (aimVector.lengthSqr() < 1.0E-6) return;
+        double facing = mc.player.getViewVector(1.0f).normalize().dot(aimVector.normalize());
+        if (facing < Math.cos(Math.toRadians(18.0))) return;
         if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
+        if (ON[16] && maceDamageBoost && maceSlotSelected && mc.player.fallDistance < 8.0f) return;
         if (mc.player.getAttackStrengthScale(0.5F) < kaCharge) return;
-        if (kaHolyTimeCompat && mc.player.getAttackStrengthScale(0.5F) < 0.92F) return;
+        // Respect vanilla attack cooldown; do not spam interaction packets.
+        if (mc.player.getAttackStrengthScale(0.5F) < Math.max(0.9f, (float) kaCharge)) return;
 
         mc.gameMode.attack(mc.player, target);
         if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
@@ -1002,8 +1061,10 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static void updateMaceSelection(Minecraft mc) {
         if (mc.player == null) return;
-        if (!autoMace || mc.player.onGround()) {
-            if (maceSlotSelected && previousMaceSlot >= 0) selectSlot(mc.player, previousMaceSlot);
+        if (!maceAutoEquip || mc.player.onGround()) {
+            if (maceSlotSelected && previousMaceSlot >= 0 && !maceKeepAfterFall) {
+                selectSlot(mc.player, previousMaceSlot);
+            }
             maceSlotSelected = false;
             previousMaceSlot = -1;
             return;
@@ -1015,6 +1076,66 @@ public class PupsVisualClient implements ClientModInitializer {
         if (!maceSlotSelected) previousMaceSlot = mc.player.getInventory().getSelectedSlot();
         selectSlot(mc.player, maceSlot);
         maceSlotSelected = true;
+    }
+
+    private static void startMaceLaunch(Minecraft mc) {
+        if (!ON[16]) { msg("Сначала включи Mace Helper"); return; }
+        if (mc.player == null || mc.level == null || mc.gameMode == null || airStuck.isHolding()) return;
+        int windSlot = -1;
+        for (int i = 0; i < 9; i++) {
+            if (mc.player.getInventory().getItem(i).is(Items.WIND_CHARGE)) { windSlot = i; break; }
+        }
+        if (windSlot < 0) {
+            msg("Mace Helper: заряд ветра должен быть на панели быстрого доступа");
+            return;
+        }
+        if (maceClearObstacles && !mc.level.isSpaceEmpty(mc.player,
+                mc.player.getBoundingBox().expandTowards(0.0, 3.0, 0.0))) {
+            msg("Mace Helper: над головой препятствие");
+            return;
+        }
+        maceWindSlot = windSlot;
+        maceSavedPitch = mc.player.getXRot();
+        maceLaunchRequested = true;
+        maceLaunchDeadline = System.currentTimeMillis() + 1800L;
+        msg("Mace Helper: готовлю запуск");
+    }
+
+    private static void updateMaceHelper(Minecraft mc) {
+        if (!maceLaunchRequested || mc.player == null || mc.gameMode == null) return;
+        if (System.currentTimeMillis() > maceLaunchDeadline || maceWindSlot < 0
+                || !mc.player.getInventory().getItem(maceWindSlot).is(Items.WIND_CHARGE)) {
+            cancelMaceLaunch(mc, true);
+            return;
+        }
+        if (airStuck.isHolding()) return;
+        float nextPitch = HolyTimeRotationController.approachPitch(mc.player.getXRot(), 90.0f, 18.0f);
+        mc.player.setXRot(nextPitch);
+        if (nextPitch >= 85.0f) {
+            int previous = mc.player.getInventory().getSelectedSlot();
+            selectSlot(mc.player, maceWindSlot);
+            mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
+            maceLaunchRequested = false;
+            maceLaunchDeadline = 0L;
+            // Return to the previous slot; automatic mace selection takes over during the fall.
+            if (maceAutoEquip && findMaceSlot(mc.player) >= 0) {
+                previousMaceSlot = previous;
+                maceSlotSelected = true;
+            } else {
+                selectSlot(mc.player, previous);
+            }
+            maceWindSlot = -1;
+            msg("Mace Helper: заряд использован");
+        }
+    }
+
+    private static void cancelMaceLaunch(Minecraft mc, boolean restorePitch) {
+        if (maceLaunchRequested && restorePitch && mc != null && mc.player != null) {
+            mc.player.setXRot(maceSavedPitch);
+        }
+        maceLaunchRequested = false;
+        maceLaunchDeadline = 0L;
+        maceWindSlot = -1;
     }
 
     private static float wrap(float deg) {
@@ -1689,81 +1810,75 @@ public class PupsVisualClient implements ClientModInitializer {
         private final Screen parent;
         AttackAuraSettings(Screen parent) { super(Component.literal("Настройки килл-ауры")); this.parent = parent; }
         @Override protected void init() {
-            int x=width/2-145, y=48;
-            addRenderableWidget(Button.builder(Component.literal("Профиль HolyTime (без обхода античита)"), b -> {
-                kaRange=3.0; kaFov=360.0; kaCharge=0.9; kaTarget=1; kaSwing=true; kaRotation=4; kaCritOnly=false; kaNoEat=true; kaNoWalls=true;
-                b.setMessage(Component.literal("Профиль HolyTime применён"));
-            }).bounds(x,y,290,20).build()); y+=25;
+            int x = width / 2 - 150, y = 52;
+            addRenderableWidget(Button.builder(Component.literal("Ротация: HolyTime (единственная)"), b -> {})
+                    .bounds(x, y, 300, 22).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Дальность: " + fmt(kaRange)), b -> {
-                kaRange = 3.0; b.setMessage(Component.literal("Дальность: " + fmt(kaRange)));
-            }).bounds(x,y,290,20).build()); y+=27;
+                kaRange = kaRange >= 4.0 ? 3.0 : Math.min(4.0, kaRange + 0.25);
+                b.setMessage(Component.literal("Дальность: " + fmt(kaRange)));
+            }).bounds(x, y, 300, 22).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Тип целей: " + tgtName()), b -> {
-                kaTarget=(kaTarget+1)%3; b.setMessage(Component.literal("Тип целей: " + tgtName()));
-            }).bounds(x,y,290,20).build()); y+=27;
-            addRenderableableFov(x,y); y+=27;
+                kaTarget = (kaTarget + 1) % 3; b.setMessage(Component.literal("Тип целей: " + tgtName()));
+            }).bounds(x, y, 300, 22).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Угол обзора: " + (int) kaFov), b -> {
+                kaFov = kaFov >= 360 ? 60 : kaFov + 60; b.setMessage(Component.literal("Угол обзора: " + (int) kaFov));
+            }).bounds(x, y, 300, 22).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Заряд удара: " + fmt(kaCharge)), b -> {
-                kaCharge = kaCharge >= 1 ? 0.5 : Math.min(1, kaCharge + 0.1); b.setMessage(Component.literal("Заряд удара: " + fmt(kaCharge)));
-            }).bounds(x,y,290,20).build()); y+=27;
-            addRenderableWidget(Button.builder(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")), b -> {
-                kaSwing=!kaSwing; b.setMessage(Component.literal("Анимация: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x,y,290,20).build()); y+=27;
-            addRenderableWidget(Button.builder(Component.literal("Ротация: " + rotationName()), b -> {
-                kaRotation=(kaRotation+1)%5; b.setMessage(Component.literal("Ротация: " + rotationName()));
-            }).bounds(x,y,290,20).build()); y+=25;
-            addRenderableWidget(Button.builder(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> { kaCritOnly=!kaCritOnly; b.setMessage(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ"))); }).bounds(x,y,290,20).build()); y+=25;
-            addRenderableWidget(Button.builder(Component.literal("HolyTime: " + (kaHolyTimeCompat ? "совместимость ВКЛ" : "ВЫКЛ")), b -> {
-                kaHolyTimeCompat = !kaHolyTimeCompat;
-                if (kaHolyTimeCompat) { kaRange = 3.0; kaCharge = 0.92; kaCritOnly = true; }
-                b.setMessage(Component.literal("Профиль HolyTime: " + (kaHolyTimeCompat ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x,y,290,20).build()); y+=25;
+                kaCharge = kaCharge >= 1.0 ? 0.90 : Math.min(1.0, kaCharge + 0.02);
+                b.setMessage(Component.literal("Заряд удара: " + fmt(kaCharge)));
+            }).bounds(x, y, 300, 22).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> {
+                kaCritOnly = !kaCritOnly; b.setMessage(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 300, 22).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Анимация удара: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")), b -> {
+                kaSwing = !kaSwing; b.setMessage(Component.literal("Анимация удара: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 300, 22).build()); y += 28;
             addRenderableWidget(Button.builder(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")), b -> {
-                kaNoEat=!kaNoEat; b.setMessage(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x,y,290,20).build()); y+=25;
-            addRenderableWidget(Button.builder(Component.literal("Не бить через стены: " + (kaNoWalls ? "ВКЛ" : "ВЫКЛ")), b -> {
-                kaNoWalls=!kaNoWalls; b.setMessage(Component.literal("Не бить через стены: " + (kaNoWalls ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x,y,290,20).build()); y+=25;
-            addRenderableWidget(Button.builder(Component.literal("Auto Mace: " + (autoMace ? "ВКЛ" : "ВЫКЛ")), b -> {
-                autoMace=!autoMace; b.setMessage(Component.literal("Auto Mace: " + (autoMace ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x,y,290,20).build()); y+=27;
-            addRenderableWidget(Button.builder(Component.literal("Max Mace Damage (падение 8+): " + (maxMaceDamage ? "ВКЛ" : "ВЫКЛ")), b -> {
-                maxMaceDamage=!maxMaceDamage; b.setMessage(Component.literal("Max Mace Damage: " + (maxMaceDamage ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x,y,290,20).build()); y+=27;
-            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent)).bounds(x,y,290,20).build());
+                kaNoEat = !kaNoEat; b.setMessage(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 300, 22).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Проверка видимости: " + (kaNoWalls ? "ВКЛ" : "ВЫКЛ")), b -> {
+                kaNoWalls = !kaNoWalls; b.setMessage(Component.literal("Проверка видимости: " + (kaNoWalls ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 300, 22).build()); y += 28;
+            addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
+                    .bounds(x, Math.min(y, height - 42), 300, 22).build());
         }
-        private String rotationName() { return switch (kaRotation) { case 0 -> "Мгновенная"; case 1 -> "Быстрая"; case 2 -> "Плавная"; case 3 -> "Ручная"; default -> "Свободная (без автонаведения)"; }; }
-        private void addRenderableableFov(int x,int y) {
-            addRenderableWidget(Button.builder(Component.literal("Угол обзора: " + (int)kaFov), b -> {
-                kaFov = kaFov >= 360 ? 60 : kaFov + 60; b.setMessage(Component.literal("Угол обзора: " + (int)kaFov));
-            }).bounds(x,y,290,20).build());
-        }
-        @Override public void render(GuiGraphics g,int mx,int my,float delta) {
-            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Параметры поведения и условий атаки");
-            super.render(g,mx,my,delta);
+        @Override public void render(GuiGraphics g, int mx, int my, float delta) {
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Единая ротация HolyTime • без переключения режимов");
+            super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
     }
 
     private static class ServerHelperSettings extends Screen {
         private final Screen parent;
+        private int scrollOffset = 0;
         ServerHelperSettings(Screen parent) { super(Component.literal("Server Helper — бинды")); this.parent = parent; }
 
         @Override protected void init() {
-            int x = width / 2 - 165, y = 55;
-            for (String item : SERVER_ITEMS) {
+            int x = width / 2 - 165;
+            int rowHeight = 24;
+            int visibleRows = Math.max(4, (height - 205) / rowHeight);
+            int maxScroll = Math.max(0, SERVER_ITEMS.length - visibleRows);
+            scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
+            int end = Math.min(SERVER_ITEMS.length, scrollOffset + visibleRows);
+            int y = 68;
+            for (int i = scrollOffset; i < end; i++) {
+                String item = SERVER_ITEMS[i];
                 Integer code = itemBinds.get(item);
-                String label = waitingServerBindName != null && waitingServerBindName.equals(item) ? "НАЖМИ КЛАВИШУ..." : code == null ? "нет" : keyLabel(code);
-                addRenderableWidget(Button.builder(Component.literal(item + " — " + label), b -> {
+                String label = waitingServerBindName != null && waitingServerBindName.equals(item)
+                        ? "НАЖМИ КЛАВИШУ..." : code == null ? "нет" : keyLabel(code);
+                addRenderableWidget(Button.builder(Component.literal(item + "  ·  " + label), b -> {
                     waitingBindIndex = -1;
                     waitingItemBindName = null;
                     waitingServerBindName = item;
-                    b.setMessage(Component.literal(item + " — НАЖМИ КЛАВИШУ..."));
-                    msg("Нажми клавишу/кнопку мыши для " + item + ". ESC отменяет.");
+                    b.setMessage(Component.literal(item + "  ·  НАЖМИ КЛАВИШУ..."));
+                    msg("Нажми клавишу или кнопку мыши для «" + item + "». ESC отменяет.");
                 }).bounds(x, y, 250, 20).build());
                 addRenderableWidget(Button.builder(Component.literal("×"), b -> {
                     itemBinds.remove(item); itemBindState.remove(item);
-                    b.setMessage(Component.literal("Снято"));
+                    rebuildWidgets(); msg("Бинд снят: " + item);
                 }).bounds(x + 255, y, 35, 20).build());
-                y += 25;
+                y += rowHeight;
             }
             addRenderableWidget(Button.builder(Component.literal("Добавить игрока под прицелом в друзья"), b -> {
                 Minecraft mc = Minecraft.getInstance();
@@ -1771,17 +1886,17 @@ public class PupsVisualClient implements ClientModInitializer {
                     String name = p.getName().getString().toLowerCase(Locale.ROOT);
                     FRIENDS.add(name); saveFriends(); msg("Друг добавлен: " + name);
                 } else msg("Наведи прицел на игрока и нажми кнопку");
-            }).bounds(x, y + 3, 290, 20).build()); y += 30;
-            addRenderableWidget(Button.builder(Component.literal("Список друзей: " + FRIENDS.size()), b ->
+            }).bounds(x, height - 102, 290, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Друзья: " + FRIENDS.size()), b ->
                     msg(FRIENDS.isEmpty() ? "Список друзей пуст" : "Друзья: " + String.join(", ", FRIENDS)))
-                    .bounds(x, y, 290, 20).build()); y += 27;
+                    .bounds(x, height - 76, 290, 20).build());
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
-                    .bounds(x, y, 290, 20).build());
+                    .bounds(x, height - 48, 290, 20).build());
         }
 
         @Override public boolean keyPressed(KeyEvent event) {
             if (waitingServerBindName != null) {
-                if (event.key() == GLFW.GLFW_KEY_ESCAPE) { waitingServerBindName = null; return true; }
+                if (event.key() == GLFW.GLFW_KEY_ESCAPE) { waitingServerBindName = null; rebuildWidgets(); return true; }
                 if (event.key() != GLFW.GLFW_KEY_UNKNOWN) {
                     String item = waitingServerBindName; waitingServerBindName = null;
                     itemBinds.put(item, event.key()); itemBindState.put(item, false);
@@ -1799,9 +1914,16 @@ public class PupsVisualClient implements ClientModInitializer {
             }
             return super.mouseClicked(event, doubleClick);
         }
+        @Override public boolean mouseScrolled(double mx, double my, double hx, double vy) {
+            int visibleRows = Math.max(4, (height - 205) / 24);
+            int maxScroll = Math.max(0, SERVER_ITEMS.length - visibleRows);
+            int next = Math.max(0, Math.min(maxScroll, scrollOffset - (int) Math.signum(vy) * 2));
+            if (next != scrollOffset) { scrollOffset = next; rebuildWidgets(); }
+            return true;
+        }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
-            drawSettingsFrame(g, width, height, font, "SERVER HELPER  /  ITEM BINDS", "Настрой бинды предметов и список друзей");
-            g.drawCenteredString(font, "Бинд выбирает предмет на панели и использует его", width / 2, height - 14, 0xFFB8C5D8);
+            drawSettingsFrame(g, width, height, font, "SERVER HELPER  /  ITEM BINDS", "Бинды предметов • друзья • прокрутка списка");
+            g.drawCenteredString(font, "Предмет ищется по всему инвентарю; если он не на панели, слот будет обменян.", width / 2, height - 25, 0xFFB8C5D8);
             super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -1866,26 +1988,39 @@ public class PupsVisualClient implements ClientModInitializer {
         private final Screen parent;
         MaceHelperSettings(Screen parent) { super(Component.literal("Настройки Mace Helper")); this.parent = parent; }
         @Override protected void init() {
-            int x = width / 2 - 150, y = 62;
-            Integer current = itemBinds.get("mace");
-            String bindLabel = current == null ? "нет" : (current >= 1000 ? (current == 1002 ? "WHEEL" : "MOUSE " + (current - 999)) : keyLabel(current));
-            addRenderableWidget(Button.builder(Component.literal("Использовать булаву по нажатию: " + bindLabel), b -> {
-                waitingBindIndex = -1;
-                waitingItemBindName = "mace";
+            int x = width / 2 - 150, y = 68;
+            Integer current = itemBinds.get("windcharge");
+            String bindLabel = current == null ? "нет" : current >= 1000 ? "MOUSE " + (current - 999) : keyLabel(current);
+            addRenderableWidget(Button.builder(Component.literal("Бинд запуска зарядом ветра: " + bindLabel), b -> {
+                waitingBindIndex = -1; waitingServerBindName = null; waitingItemBindName = "windcharge";
                 Minecraft.getInstance().setScreen(parent);
                 if (parent instanceof Menu menu) menu.refreshMenuWidgets();
-                msg("Нажми клавишу или кнопку мыши для использования булавы. ESC отменяет.");
-            }).bounds(x, y, 300, 20).build()); y += 30;
-            addRenderableWidget(Button.builder(Component.literal("Снять бинд булавы"), b -> {
-                itemBinds.remove("mace"); itemBindState.remove("mace");
-                b.setMessage(Component.literal("Бинд булавы снят"));
-            }).bounds(x, y, 300, 20).build()); y += 30;
+                msg("Нажми клавишу или кнопку мыши для запуска. ESC отменяет.");
+            }).bounds(x, y, 300, 22).build()); y += 29;
+            addMaceToggle(x, y, "Усиление урона / ожидание падения", 0); y += 27;
+            addMaceToggle(x, y, "Автоматически брать булаву", 1); y += 27;
+            addMaceToggle(x, y, "Оставлять булаву после приземления", 2); y += 27;
+            addMaceToggle(x, y, "Помощь наведению KillAura", 3); y += 27;
+            addMaceToggle(x, y, "Проверять препятствие сверху", 4); y += 30;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
-                .bounds(x, y, 300, 20).build());
+                    .bounds(x, Math.min(y, height - 42), 300, 22).build());
+        }
+        private void addMaceToggle(int x, int y, String label, int which) {
+            boolean value = switch (which) { case 0 -> maceDamageBoost; case 1 -> maceAutoEquip; case 2 -> maceKeepAfterFall; case 3 -> maceAssistAuraAim; default -> maceClearObstacles; };
+            addRenderableWidget(Button.builder(Component.literal(label + ": " + (value ? "ВКЛ" : "ВЫКЛ")), b -> {
+                switch (which) {
+                    case 0 -> { maceDamageBoost = !maceDamageBoost; maxMaceDamage = maceDamageBoost; }
+                    case 1 -> maceAutoEquip = !maceAutoEquip;
+                    case 2 -> maceKeepAfterFall = !maceKeepAfterFall;
+                    case 3 -> maceAssistAuraAim = !maceAssistAuraAim;
+                    default -> maceClearObstacles = !maceClearObstacles;
+                }
+                boolean now = switch (which) { case 0 -> maceDamageBoost; case 1 -> maceAutoEquip; case 2 -> maceKeepAfterFall; case 3 -> maceAssistAuraAim; default -> maceClearObstacles; };
+                b.setMessage(Component.literal(label + ": " + (now ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 300, 22).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
-            drawSettingsFrame(g, width, height, font, "COMBAT  /  MACE HELPER", "Назначение клавиш и поведение булавы");
-            g.drawCenteredString(font, "Бинд может быть назначен на любую клавишу или кнопку мыши", width / 2, 165, 0xFFB8C5D8);
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  MACE HELPER", "Wind Charge • автосмена булавы • контроль падения");
             super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -1951,6 +2086,7 @@ final class MaceHelper {
     void setEnabled(boolean value) {
         enabled = value;
         PupsVisualClient.autoMace = value;
+        PupsVisualClient.maceAutoEquip = value;
     }
     boolean isMaxDamageEnabled() { return PupsVisualClient.maxMaceDamage; }
     void setMaxDamageEnabled(boolean value) { PupsVisualClient.maxMaceDamage = value; }
@@ -1997,14 +2133,40 @@ final class HolyTimeRotationController {
         float step = Math.max(0.0f, Math.min(Math.abs(delta), Math.abs(maxStep)));
         return wrapDegrees(current + Math.copySign(step, delta));
     }
+    static float approachPitch(float current, float target, float maxStep) {
+        float delta = target - current;
+        return current + Math.copySign(Math.min(Math.abs(delta), Math.abs(maxStep)), delta);
+    }
+    static void rotate(Player player, LivingEntity entity, boolean maceAssist) {
+        if (player == null || entity == null || !entity.isAlive()) return;
+        net.minecraft.world.phys.AABB box = entity.getBoundingBox();
+        double contractXZ = Math.min(entity.getBbWidth() * 0.16, 0.09);
+        double contractY = Math.min(entity.getBbHeight() * 0.10, 0.15);
+        double minX = box.minX + contractXZ, maxX = box.maxX - contractXZ;
+        double minY = box.minY + contractY, maxY = box.maxY - contractY;
+        double minZ = box.minZ + contractXZ, maxZ = box.maxZ - contractXZ;
+        Vec3 eyes = player.getEyePosition();
+        Vec3 velocity = entity.getDeltaMovement().scale(0.15);
+        double tx = clamp(entity.getX() + velocity.x, minX, maxX);
+        double aimHeight = maceAssist ? 0.52 : 0.66;
+        double ty = clamp(entity.getY() + entity.getBbHeight() * aimHeight + velocity.y, minY, maxY);
+        double tz = clamp(entity.getZ() + velocity.z, minZ, maxZ);
+        double dx = tx - eyes.x, dy = ty - eyes.y, dz = tz - eyes.z;
+        if (dx * dx + dy * dy + dz * dz < 1.0E-8) return;
+        float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float targetPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
+        // Speeds are adapted from the supplied HolyTime controller to 20 client ticks/sec.
+        player.setYRot(approach(player.getYRot(), targetYaw, 6.0f));
+        player.setXRot(Math.max(-89.0f, Math.min(89.0f, approachPitch(player.getXRot(), targetPitch, 4.5f))));
+    }
     static float yawTo(double fromX, double fromZ, double toX, double toZ) {
         return wrapDegrees((float)(Math.toDegrees(Math.atan2(toZ - fromZ, toX - fromX)) - 90.0));
     }
     static float pitchTo(double fromX, double fromY, double fromZ, double toX, double toY, double toZ) {
         double dx = toX - fromX, dy = toY - fromY, dz = toZ - fromZ;
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-        return (float)-Math.toDegrees(Math.atan2(dy, horizontal));
+        return (float)-Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
     }
+    private static double clamp(double value, double min, double max) { return Math.max(min, Math.min(max, value)); }
 }
 
 final class NoRender {
