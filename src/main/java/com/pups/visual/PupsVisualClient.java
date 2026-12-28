@@ -129,20 +129,26 @@ public class PupsVisualClient implements ClientModInitializer {
     // Local launcher-style profiles (names only; no passwords or Microsoft credentials).
     private static final List<String> LOCAL_PROFILES = new java.util.ArrayList<>();
     private static String activeLocalProfile = "";
-    private static Path profilesFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-accounts.txt"); }
-    private static Path activeProfileFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-active-account.txt"); }
+    private static Path profilesFile() { return FabricLoader.getInstance().getGameDir().resolve("offline_profiles.txt"); }
+    private static Path activeProfileFile() { return FabricLoader.getInstance().getGameDir().resolve("active_offline_profile.txt"); }
+    private static Path legacyProfilesFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-accounts.txt"); }
+    private static Path legacyActiveProfileFile() { return FabricLoader.getInstance().getConfigDir().resolve("pupsvisual-active-account.txt"); }
 
     private static void loadLocalProfiles() {
         LOCAL_PROFILES.clear();
         try {
-            if (Files.exists(profilesFile())) {
-                for (String line : Files.readAllLines(profilesFile())) {
+            Path sourceProfiles = Files.exists(profilesFile()) ? profilesFile() : legacyProfilesFile();
+            if (Files.exists(sourceProfiles)) {
+                for (String line : Files.readAllLines(sourceProfiles)) {
                     String name = line.trim();
                     if (name.matches("[A-Za-z0-9_]{3,16}") && !LOCAL_PROFILES.contains(name)) LOCAL_PROFILES.add(name);
                 }
             }
-            if (Files.exists(activeProfileFile())) activeLocalProfile = Files.readString(activeProfileFile()).trim();
+            Path sourceActive = Files.exists(activeProfileFile()) ? activeProfileFile() : legacyActiveProfileFile();
+            if (Files.exists(sourceActive)) activeLocalProfile = Files.readString(sourceActive).trim();
             if (!LOCAL_PROFILES.contains(activeLocalProfile)) activeLocalProfile = LOCAL_PROFILES.isEmpty() ? "" : LOCAL_PROFILES.get(0);
+            // Migrate old client-config storage to a plain game-directory profile list.
+            if (!sourceProfiles.equals(profilesFile()) || !sourceActive.equals(activeProfileFile())) saveLocalProfiles();
         } catch (Exception ignored) { }
     }
 
@@ -1822,7 +1828,9 @@ public class PupsVisualClient implements ClientModInitializer {
     private static final class LocalAccountsScreen extends Screen {
         private final Screen parent;
         private EditBox nameField;
-        private String status = "Добавь профиль по нику (3–16 символов)";
+        private String status = "Локальный offline-профиль — только для серверов без online-mode";
+        private int profilePage = 0;
+        private static final int PROFILES_PER_PAGE = 5;
 
         LocalAccountsScreen(Screen parent) {
             super(Component.literal("PupsVisual — Локальные аккаунты"));
@@ -1843,9 +1851,12 @@ public class PupsVisualClient implements ClientModInitializer {
             addRenderableWidget(Button.builder(Component.literal("⚡ Автосоздать случайный ник"), b -> autoCreateProfile())
                 .bounds(cx - 112, height / 2 - 35, 224, 22).build());
 
-            int visible = Math.min(LOCAL_PROFILES.size(), 5);
+            int pageCount = Math.max(1, (LOCAL_PROFILES.size() + PROFILES_PER_PAGE - 1) / PROFILES_PER_PAGE);
+            profilePage = Math.max(0, Math.min(profilePage, pageCount - 1));
+            int start = profilePage * PROFILES_PER_PAGE;
+            int visible = Math.min(PROFILES_PER_PAGE, Math.max(0, LOCAL_PROFILES.size() - start));
             for (int i = 0; i < visible; i++) {
-                final String profile = LOCAL_PROFILES.get(i);
+                final String profile = LOCAL_PROFILES.get(start + i);
                 String label = (profile.equals(activeLocalProfile) ? "✓  " : "    ") + profile;
                 addRenderableWidget(Button.builder(Component.literal(label), b -> {
                     activeLocalProfile = profile;
@@ -1857,6 +1868,15 @@ public class PupsVisualClient implements ClientModInitializer {
             }
 
             int actionY = height / 2 - 5 + visible * 27;
+            if (pageCount > 1) {
+                addRenderableWidget(Button.builder(Component.literal("‹"), b -> { profilePage = Math.max(0, profilePage - 1); rebuildWidgets(); })
+                    .bounds(cx - 112, actionY, 42, 20).build());
+                addRenderableWidget(Button.builder(Component.literal((profilePage + 1) + " / " + pageCount), b -> {})
+                    .bounds(cx - 65, actionY, 130, 20).build());
+                addRenderableWidget(Button.builder(Component.literal("›"), b -> { profilePage = Math.min(pageCount - 1, profilePage + 1); rebuildWidgets(); })
+                    .bounds(cx + 70, actionY, 42, 20).build());
+                actionY += 24;
+            }
             addRenderableWidget(Button.builder(Component.literal("Удалить выбранный"), b -> {
                 if (activeLocalProfile.isEmpty()) { status = "Сначала выбери профиль"; return; }
                 LOCAL_PROFILES.remove(activeLocalProfile);
@@ -1865,6 +1885,10 @@ public class PupsVisualClient implements ClientModInitializer {
                 status = "Профиль удалён";
                 rebuildWidgets();
             }).bounds(cx - 112, actionY, 224, 22).build());
+            actionY += 26;
+            addRenderableWidget(Button.builder(Component.literal("К списку серверов"), b ->
+                    Minecraft.getInstance().setScreen(new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(this)))
+                .bounds(cx - 112, actionY, 224, 22).build());
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
                 .bounds(cx - 112, height - 34, 224, 20).build());
         }
@@ -1907,7 +1931,7 @@ public class PupsVisualClient implements ClientModInitializer {
             g.drawCenteredString(font, "Локальные профили: " + LOCAL_PROFILES.size(), width / 2, height / 2 - 119, 0xFF9A8BFF);
             if (LOCAL_PROFILES.isEmpty()) g.drawCenteredString(font, "Пока нет профилей — создай первый", width / 2, height / 2 + 2, 0xFFB9C1D8);
             g.drawCenteredString(font, status, width / 2, height - 53, 0xFFB9C1D8);
-            g.drawCenteredString(font, "Ник применяется как offline-профиль; работает на серверах без online-mode.", width / 2, height - 17, 0xFF78839D);
+            g.drawCenteredString(font, "Offline-профиль не является Microsoft-аккаунтом и не войдёт на online-mode сервер.", width / 2, height - 17, 0xFF78839D);
             super.render(g, mouseX, mouseY, delta);
         }
 
