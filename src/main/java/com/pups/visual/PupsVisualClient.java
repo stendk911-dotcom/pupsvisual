@@ -1,14 +1,6 @@
 package com.pups.visual;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.Camera;
-import org.joml.Matrix4f;
-import org.joml.Vector3f;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -2585,36 +2577,17 @@ final class ShulkerPreview {
     // and version-specific container component handling; no Nebula hooks remain.
 }
 
-// Solar Manta world renderer is embedded here so the feature ships in this single Java file.
-/**
- * Shader-free world renderer for the Solar Manta visual.
- * Uses Minecraft's built-in debug quad pipeline; no custom shader or texture is loaded.
- * Geometry, flight path, wing deformation, horns, tail, wake history and dust
- * follow the supplied SolarManta implementation.
- */
+// Shader-free Solar Manta fallback renderer. Uses the HudRenderCallback already
+// present in this client, avoiding version-specific WorldRenderEvents/RenderType APIs.
 final class SolarMantaRenderer {
     private SolarMantaRenderer() {}
-
-    private static final int HIST = 256;
-    private static final double[] hx = new double[HIST], hy = new double[HIST], hz = new double[HIST], ht = new double[HIST];
-    private static int head, used;
-    private static Object owner;
-    private static long epoch, last;
-    private static double ax, ay, az, t, fade;
-    private static Vec3 cameraPos;
-    private static Camera camera;
-    private static VertexConsumer out;
-    private static Matrix4f pose;
-    private static final Vector3f[] mesh = new Vector3f[4096];
-    private static final Vector3f at = new Vector3f(), next = new Vector3f(), right = new Vector3f(), up = new Vector3f(), delta = new Vector3f();
-    private static double dx, dy, dz, cx, cy, cz, sa, ca, bank, pitch, beat;
     private static boolean particles = true;
     private static int style;
-
-    static { for (int i = 0; i < mesh.length; i++) mesh[i] = new Vector3f(); }
+    private static long startedAt;
 
     public static void register() {
-        WorldRenderEvents.AFTER_ENTITIES.register(SolarMantaRenderer::render);
+        startedAt = System.nanoTime();
+        HudRenderCallback.EVENT.register((graphics, tickCounter) -> renderHud(graphics));
     }
 
     public static void setStyle(int value) { style = Math.floorMod(value, 2); }
@@ -2622,177 +2595,42 @@ final class SolarMantaRenderer {
     public static void setParticles(boolean value) { particles = value; }
     public static boolean hasParticles() { return particles; }
 
-    private static void render(WorldRenderContext context) {
+    private static void renderHud(GuiGraphics g) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null || !PupsVisualClient.ON[25]) {
-            owner = null; used = 0; return;
-        }
-        PoseStack matrices = context.matrixStack();
-        if (matrices == null || context.consumers() == null) return;
-        var player = mc.player;
-        long now = System.nanoTime();
-        double x = player.getX(), y = player.getY(), z = player.getZ();
-        if (owner != player || now < last || now - last > 3_500_000_000L || Math.hypot(ax - x, az - z) > 18 || Math.abs(ay - y) > 12) {
-            owner = player; used = 0; epoch = last = now; ax = x; ay = y; az = z;
-        }
-        double k = 1.0 - Math.exp(-5.0 * (now - last) * 1.0e-9);
-        ax += (x - ax) * k; ay += (y - ay) * k; az += (z - az) * k;
-        t = (now - epoch) * 1.0e-9; last = now;
-        remember(); fade = ease(t / 1.35);
-        if (t < 0.01) return;
+        if (mc.player == null || mc.level == null || !PupsVisualClient.ON[25]) return;
+        int w = mc.getWindow().getGuiScaledWidth();
+        int h = mc.getWindow().getGuiScaledHeight();
+        double time = (System.nanoTime() - startedAt) * 1.0e-9;
+        double beat = Math.sin(time * (style == 0 ? 2.4 : 3.4));
+        int cx = w / 2 + 92, cy = h / 2 - 34;
+        int wing = (int)(11 + 5 * beat);
+        int cyan = 0xD85FE0FF, pale = 0xE6D2FAFF, blue = 0xB82A8DCE;
 
-        camera = context.camera();
-        cameraPos = camera.position();
-        matrices.pushPose();
-        try {
-            pose = matrices.last().pose();
-            // Vanilla position/color debug pipeline; deliberately no custom shader.
-            out = context.consumers().getBuffer(RenderType.debugQuads());
-            // WorldRenderContext supplies a camera-translated pose stack. Keep vertices in world coordinates.
-            dx = ax; dy = ay; dz = az;
-            pose(t); skin(1); skin(-1); horn(1); horn(-1); tail();
-            wake();
-            if (particles) dust();
-        } finally {
-            matrices.popPose(); out = null; pose = null; cameraPos = null; camera = null;
+        // Compact animated silhouette; all drawing is ordinary HUD geometry.
+        g.fill(cx - 2, cy - 3, cx + 3, cy + 8, pale);
+        g.fill(cx - 1, cy + 7, cx + 2, cy + 17, blue);
+        g.fill(cx - 1, cy - 1, cx + 1, cy + 2, 0xFFFFFFFF);
+        for (int i = 0; i < 7; i++) {
+            int spread = wing + i * 2;
+            int yy = cy - 3 + i * 2;
+            g.fill(cx - spread - 2, yy, cx - 2, yy + 2, (i % 2 == 0) ? cyan : blue);
+            g.fill(cx + 3, yy, cx + spread + 2, yy + 2, (i % 2 == 0) ? cyan : blue);
         }
-    }
+        // Horns and tapered tail.
+        g.fill(cx - 5, cy - 8, cx - 3, cy - 3, pale);
+        g.fill(cx + 4, cy - 8, cx + 6, cy - 3, pale);
+        g.fill(cx - 1, cy + 16, cx + 2, cy + 25, cyan);
+        g.fill(cx - 4, cy + 23, cx + 5, cy + 25, blue);
 
-    private static double ease(double a) { a = Math.max(0, Math.min(1, a)); return a * a * (3 - 2 * a); }
-    private static void remember() {
-        if (used == 0 || t - ht[head] >= 1.0 / 48.0) {
-            head = (head + 1) % HIST; used = Math.min(HIST, used + 1);
-            hx[head] = ax; hy[head] = ay; hz[head] = az; ht[head] = t;
-        }
-    }
-    private static void history(double time, Vector3f p) {
-        if (used == 0 || time >= t) return;
-        int i = head; double x = ax, y = ay, z = az, stamp = t;
-        for (int n = 0; n < used; n++) {
-            if (time >= ht[i] || n == used - 1) {
-                double den = Math.max(1.0e-8, stamp - ht[i]);
-                double k = Math.max(0, Math.min(1, (stamp - time) / den));
-                p.add((float)(x - ax + k * (hx[i] - x)), (float)(y - ay + k * (hy[i] - y)), (float)(z - az + k * (hz[i] - z)));
-                return;
+        if (particles) {
+            for (int i = 0; i < 24; i++) {
+                double phase = time * 0.8 + i * 2.399963229728653;
+                double radius = 13 + (i % 6) * 4;
+                int px = cx + (int)(Math.cos(phase) * radius);
+                int py = cy + 17 + (int)(Math.sin(phase * 1.3) * radius * 0.55);
+                int size = (i % 5 == 0) ? 2 : 1;
+                g.fill(px, py, px + size, py + size, (i % 3 == 0) ? pale : cyan);
             }
-            stamp = ht[i]; x = hx[i]; y = hy[i]; z = hz[i]; i = (i + HIST - 1) % HIST;
-        }
-    }
-    private static double heading(double u) { return 3.64 + u * 0.635 + 0.22 * Math.sin(0.79 * u); }
-    private static double reach(double u) { return 4.35 + 0.66 * Math.sin(0.85 * u - 0.48); }
-    private static double height(double u) { return 4.18 + 1.18 * Math.cos(u * 0.96) + 0.25 * Math.sin(u * 1.94); }
-    private static void pose(double u) {
-        double a = heading(u), r = reach(u); sa = Math.sin(a); ca = Math.cos(a);
-        cx = dx + sa * r; cz = dz + ca * r; cy = dy + height(u);
-        bank = 0.39 + 0.28 * Math.sin(0.89 * u - 0.32) + 0.16 * Math.cos(u * 1.46);
-        pitch = 0.29 * (-Math.sin(0.96 * u) + 0.33 * Math.cos(1.94 * u));
-        beat = (style == 0 ? 2.37 : 3.4) * u + 0.32 * Math.sin(u * 0.94);
-    }
-    private static Vector3f local(Vector3f p, double span, double h, double f) {
-        double r = span * Math.cos(bank) - h * Math.sin(bank), v = span * Math.sin(bank) + h * Math.cos(bank);
-        double front = f * Math.cos(pitch) - v * Math.sin(pitch);
-        return p.set((float)(cx + r * sa + front * ca), (float)(cy + v * Math.cos(pitch) + f * Math.sin(pitch)), (float)(cz + r * ca - front * sa));
-    }
-    private static void vertex(Vector3f p, int kind) {
-        int[] c = color(kind);
-        int alpha = (int)Math.round(c[3] * fade);
-        out.addVertex(pose, p.x, p.y, p.z).setColor(c[0], c[1], c[2], alpha);
-    }
-    private static int[] color(int kind) {
-        return switch (kind) {
-            case 1 -> new int[]{95, 220, 255, 220};
-            case 2 -> new int[]{35, 115, 205, 190};
-            case 3 -> new int[]{210, 250, 255, 245};
-            case 4 -> new int[]{90, 195, 255, 220};
-            case 5 -> new int[]{65, 205, 255, 105};
-            case 6 -> new int[]{90, 235, 255, 80};
-            case 7 -> new int[]{145, 245, 255, 65};
-            case 8 -> new int[]{65, 205, 255, 60};
-            case 9 -> new int[]{120, 225, 255, 95};
-            case 10 -> new int[]{205, 250, 255, 155};
-            default -> new int[]{75, 190, 255, 120};
-        };
-    }
-    private static void grid(int w, int h, int kind) {
-        for (int i = 0; i < w; i++) for (int j = 0; j < h; j++) {
-            int a = i * (h + 1) + j, b = a + h + 1;
-            // One quad per cell; the vanilla debug pipeline triangulates it.
-            vertex(mesh[a], kind); vertex(mesh[b], kind); vertex(mesh[b + 1], kind); vertex(mesh[a + 1], kind);
-        }
-    }
-    private static Vector3f wing(Vector3f p, double u, double v, int side) {
-        double r = Math.abs(u), dist = r * 3.48, phi = beat - 2.61 * r - 0.60 * v * (1.0 - Math.pow(r, 6));
-        double bend = (0.42 * Math.sin(phi) + 0.115) * r;
-        double x = dist * (1.0 - bend * bend * 0.61);
-        double fore = 1.36 - 1.95 * Math.pow(r, 1.43) - 0.14 * Math.pow(r, 9);
-        double aft = -0.73 - 1.03 * Math.exp(-r * 6.8) + 0.24 * Math.sin(Math.PI * r) - 0.22 * Math.sin(Math.PI * r * 2.0);
-        double chord = (fore - aft) * (1.0 - Math.pow(r, 24)), f = fore - v * chord;
-        double keel = Math.exp(-r * r * 23), foil = Math.sqrt(Math.max(0, 4 * v * (1 - v)));
-        double thick = (0.067 + 0.35 * keel) * (1 - r * r) * foil * (1.17 - 0.52 * v);
-        double h = dist * Math.sin(bend) + 0.17 * foil * (1 - r) + 0.19 * r * Math.sin(4 * Math.PI * r + beat) * v * (1 - r) + side * thick;
-        return local(p, Math.copySign(x, u), h, f);
-    }
-    private static void skin(int side) {
-        for (int i = 0; i <= 96; i++) for (int j = 0; j <= 30; j++) wing(mesh[i * 31 + j], i / 48.0 - 1, j / 30.0, side);
-        grid(96, 30, side == 1 ? 1 : 2);
-    }
-    private static void horn(int sign) {
-        for (int i = 0; i <= 26; i++) for (int j = 0; j <= 12; j++) {
-            double u = i / 26.0, a = j * Math.PI / 6.0, r = (0.152 - 0.088 * u) * Math.sqrt(1 - u * u);
-            local(mesh[i * 13 + j], sign * (0.39 + 0.135 * Math.sin(4 * u) + r * Math.cos(a)), 0.03 + 0.132 * Math.sin(u * 5) + 0.13 * u * Math.sin(beat) + r * Math.sin(a), 1.01 + 0.84 * u);
-        }
-        grid(26, 12, 3);
-    }
-    private static void tail() {
-        for (int i = 0; i <= 58; i++) for (int j = 0; j <= 8; j++) {
-            double u = i / 58.0, a = j * Math.PI / 4.0, r = (0.105 * Math.exp(-u * 9) + 0.039) * (1 - u * u);
-            local(mesh[i * 9 + j], r * Math.cos(a) - 1.75 * u * u + 0.34 * u * Math.sin(t * 2 - u * 7), r * Math.sin(a) + u * (0.29 * Math.sin(beat - 6 * u) + 0.25), -1.32 - 3.78 * u);
-        }
-        grid(58, 8, 4);
-    }
-    private static void quad(Vector3f p, double radius, int type) {
-        // Camera-facing billboards for the wake glow and drifting motes.
-        right.set(camera.leftVector()).mul((float)radius); up.set(camera.upVector()).mul((float)radius);
-        mesh[0].set(p).sub(right).sub(up); mesh[1].set(p).sub(right).add(up);
-        mesh[2].set(p).add(right).add(up); mesh[3].set(p).add(right).sub(up);
-        vertex(mesh[0], type); vertex(mesh[1], type); vertex(mesh[2], type); vertex(mesh[3], type);
-    }
-    private static void wake() {
-        pose(t); local(at, 0, 0.1, 0); quad(at, 2.4, 8);
-        for (int sign : new int[]{-1, 1}) {
-            pose(t); wing(at, sign, 1, 1); quad(at, 0.56, 8);
-            local(at, sign * 0.515, 0.045, 1.22); quad(at, 0.32, 9);
-            for (int line = 0; line < 3; line++) {
-                for (int i = 0; i <= 152; i++) {
-                    double u = i / 152.0, age = Math.min(3.55, t) * u;
-                    pose(t - age); wing(at, sign * (1 - line * 0.067), 1, 1); history(t - age, at);
-                    at.y += (float)(0.36 * age + u * 0.42 * Math.sin(u * 11 + sign + line));
-                    at.x += u * 0.31 * Math.cos(9 * u + line + t); at.z += u * 0.34 * Math.sin(9 * u + line + t);
-                    if (i > 0) {
-                        delta.set(at).sub(next); right.set(at).cross(delta);
-                        if (right.lengthSquared() < 1.0e-12) right.set(camera.upVector()); else right.normalize();
-                        right.mul((float)((line == 0 ? 0.30 : 0.092) * (1 - u * 0.85)));
-                        if (i == 1) { mesh[0].set(next).fma(0.72f, right); mesh[1].set(next).fma(-0.72f, right); }
-                        mesh[i * 2].set(at).add(right); mesh[i * 2 + 1].set(at).sub(right);
-                    } else { mesh[0].set(at); mesh[1].set(at); }
-                    next.set(at);
-                }
-                // The original strip is represented as a ribbon of small quads.
-                for (int i = 0; i < 152; i++) {
-                    vertex(mesh[i * 2], 5 + line); vertex(mesh[i * 2 + 1], 5 + line);
-                    vertex(mesh[(i + 1) * 2 + 1], 5 + line); vertex(mesh[(i + 1) * 2], 5 + line);
-                }
-            }
-        }
-    }
-    private static void dust() {
-        for (int i = 0; i < 315; i++) {
-            double u = (i * 0.61803398875 + t * 0.25) % 1, age = u * Math.min(t, 4.0);
-            pose(t - age); wing(at, (i % 2 == 0 ? 1 : -1) * (0.68 + 0.32 * Math.cos(i * 57.17)), 0.98, 1);
-            history(t - age, at); at.y += age * (0.07 + 0.4 * Math.sin(i * 65.3)) + 0.09 * Math.sin(i + t);
-            at.x += u * Math.cos(i * 12.98); at.z += u * Math.sin(i * 17.3);
-            double r = (0.036 + 0.09 * Math.pow(0.5 + 0.5 * Math.sin(i * 24 + 3 * t), 5)) * (1 - u * u);
-            quad(at, r, i % 11 == 0 ? 10 : 9);
         }
     }
 }
