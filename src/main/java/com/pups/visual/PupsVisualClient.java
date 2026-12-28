@@ -43,6 +43,21 @@ import net.fabricmc.loader.api.FabricLoader;
 public class PupsVisualClient implements ClientModInitializer {
 
     private static final int[] RADAR_RINGS = {17, 34, 52};
+    private static final int[][] RADAR_RING_POINTS = createRadarRingPoints();
+
+    private static int[][] createRadarRingPoints() {
+        int[][] points = new int[RADAR_RINGS.length * 30][2];
+        int index = 0;
+        for (int ring : RADAR_RINGS) {
+            for (int angle = 0; angle < 360; angle += 12) {
+                double radians = Math.toRadians(angle);
+                points[index][0] = (int)Math.round(Math.cos(radians) * ring);
+                points[index][1] = (int)Math.round(Math.sin(radians) * ring);
+                index++;
+            }
+        }
+        return points;
+    }
 
     public static final String[] NAMES = {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
@@ -359,7 +374,14 @@ public class PupsVisualClient implements ClientModInitializer {
             }
 
             // Shared, throttled entity snapshot for ESP/radar/tags/arrows/counter.
-            // Do not scan the world when none of these features is active.
+            // Never query the world while a GUI is open: inventory/container screens
+            // should not pay the cost of visual modules that are not being displayed.
+            if (client.screen != null) {
+                cachedVisualEntities = List.of();
+                cachedEntityPlayers = 0;
+                cachedEntityMobs = 0;
+                visualCacheTicks = 7; // refresh once immediately after closing the GUI
+            } else {
             boolean needVisualEntities = ON[5] || ON[6] || ON[7] || ON[18]
                     || (ON[20] && tagsEnabled) || ON[22];
             if (!needVisualEntities) {
@@ -367,7 +389,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 cachedEntityPlayers = 0;
                 cachedEntityMobs = 0;
                 visualCacheTicks = 0;
-            } else if (++visualCacheTicks >= 8 || cachedVisualEntities.isEmpty()) {
+            } else if (++visualCacheTicks >= 8) {
                 visualCacheTicks = 0;
                 double visualRadius = 8.0;
                 if (ON[5] || ON[6] || ON[18] || (ON[20] && tagsEnabled))
@@ -389,14 +411,18 @@ public class PupsVisualClient implements ClientModInitializer {
                     }
                 }
             }
+            }
 
-            for (Map.Entry<String, Integer> e : binds.entrySet()) {
-                boolean pressed = isBindPressed(e.getValue());
-                boolean was = bindState.getOrDefault(e.getKey(), false);
-                if (pressed) {
-                    if (!was) toggleModule(e.getKey());
+            // Don't poll raw GLFW key/mouse states while a screen owns input.
+            if (client.screen == null) {
+                for (Map.Entry<String, Integer> e : binds.entrySet()) {
+                    boolean pressed = isBindPressed(e.getValue());
+                    boolean was = bindState.getOrDefault(e.getKey(), false);
+                    if (pressed && !was) toggleModule(e.getKey());
+                    bindState.put(e.getKey(), pressed);
                 }
-                bindState.put(e.getKey(), pressed);
+            } else {
+                bindState.replaceAll((key, value) -> false);
             }
             for (Map.Entry<String, Integer> e : itemBinds.entrySet()) {
                 boolean pressed = client.screen == null && isBindPressed(e.getValue());
@@ -484,6 +510,7 @@ public class PupsVisualClient implements ClientModInitializer {
 
         HudRenderCallback.EVENT.register((g, tick) -> {
             Minecraft mc = Minecraft.getInstance();
+            if (mc.screen != null) return;
             if (mc.player == null) return;
             if (mc.level == null) return;
             int w = mc.getWindow().getGuiScaledWidth();
@@ -802,6 +829,11 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.getWindow() == null) return;
         long now = System.nanoTime();
         float windowRatio = (float) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
+        if (!ON[24]) {
+            currentAspectRatio = windowRatio;
+            aspectLastUpdateNanos = now;
+            return;
+        }
         if (currentAspectRatio <= 0.0f) currentAspectRatio = windowRatio;
         if (aspectLastUpdateNanos == 0L) aspectLastUpdateNanos = now;
         float delta = Math.min(0.1f, (now - aspectLastUpdateNanos) / 1_000_000_000.0f);
@@ -822,7 +854,7 @@ public class PupsVisualClient implements ClientModInitializer {
 
     public static float getProjectionStretch() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.getWindow() == null || currentAspectRatio <= 0.0f) return 1.0f;
+        if (mc == null || mc.getWindow() == null || !ON[24] || currentAspectRatio <= 0.0f) return 1.0f;
         float actual = (float)mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
         return actual / currentAspectRatio;
     }
@@ -1539,14 +1571,11 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(rx - r - 5, ry - r - 18, rx + r + 5, ry + r + 5, 0xAA0B1019);
         g.fill(rx - r, ry - r, rx + r, ry + r, 0x99101722);
         g.drawCenteredString(mc.font, "РАДАР  " + (int)radarRange + "м", rx, ry - r - 14, 0xFFE5EAF5);
-        // Редкая точечная сетка: 60 точек на окружность вместо 120.
-        for (int ring : RADAR_RINGS) {
-            for (int a = 0; a < 360; a += 12) {
-                double rad = Math.toRadians(a);
-                int px = rx + (int) (Math.cos(rad) * ring);
-                int py = ry + (int) (Math.sin(rad) * ring);
-                g.fill(px, py, px + 1, py + 1, 0x557FA8D8);
-            }
+        // Precomputed ring points: no trigonometry or temporary objects per frame.
+        for (int[] point : RADAR_RING_POINTS) {
+            int px = rx + point[0];
+            int py = ry + point[1];
+            g.fill(px, py, px + 1, py + 1, 0x557FA8D8);
         }
         g.fill(rx - 1, ry - r, rx + 1, ry + r, 0x44FFFFFF);
         g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
@@ -2628,7 +2657,7 @@ final class SolarMantaRenderer {
 
     private static void renderHud(GuiGraphics g) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || !PupsVisualClient.ON[25]) return;
+        if (mc.screen != null || mc.player == null || mc.level == null || !PupsVisualClient.ON[25]) return;
         int w = mc.getWindow().getGuiScaledWidth();
         int h = mc.getWindow().getGuiScaledHeight();
         double time = (System.nanoTime() - startedAt) * 1.0e-9;
