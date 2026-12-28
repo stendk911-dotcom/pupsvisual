@@ -717,6 +717,7 @@ public class PupsVisualClient implements ClientModInitializer {
         else if (name.equals("arrows") || name.equals("стрелки")) flip(22);
         else if (name.equals("optimizer")) flip(23);
         else if (name.equals("aspectratio")) flip(24);
+        else if (name.equals("solarmanta") || name.equals("solar manta")) flip(25);
     }
         private static void selectSlot(Player p, int i) {
         try {
@@ -2585,19 +2586,6 @@ final class ShulkerPreview {
 }
 
 // Solar Manta world renderer is embedded here so the feature ships in this single Java file.
-package com.pups.visual;
-
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.Camera;
-import net.minecraft.world.phys.Vec3;
-import org.joml.Matrix4f;
-import org.joml.Vector3f;
-
 /**
  * Shader-free world renderer for the Solar Manta visual.
  * Uses Minecraft's built-in debug quad pipeline; no custom shader or texture is loaded.
