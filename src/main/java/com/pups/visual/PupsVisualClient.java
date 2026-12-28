@@ -269,6 +269,8 @@ public class PupsVisualClient implements ClientModInitializer {
     private static double upX, upY, upZ;
     private static double projectionScale;
     private static int renderWidth, renderHeight;
+    // Reused projection buffer: avoids allocating an int[] for every entity on every HUD frame.
+    private static final int[] PROJECTED_POINT = new int[2];
     private static int waitingBindIndex = -1;
     private static String waitingItemBindName = null;
     private static String waitingServerBindName = null;
@@ -519,14 +521,13 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[0]) {
                 if (hudFps) { g.drawString(mc.font, "ФПС: " + mc.getFps(), 6, hy, 0xFF55FFFF, true); hy += 11; }
                 if (hudTime) { g.drawString(mc.font, "Время: " + LocalTime.now().format(TIME_FMT), 6, hy, 0xFFFFFFFF, true); hy += 11; }
-                if (hudCoords) { g.drawString(mc.font, String.format(Locale.ROOT, "Координаты: %.1f %.1f %.1f",
-                    mc.player.getX(), mc.player.getY(), mc.player.getZ()), 6, hy, 0xFFFFFFFF, true); hy += 11; }
+                if (hudCoords) { g.drawString(mc.font, "Координаты: " + format1(mc.player.getX()) + " " + format1(mc.player.getY()) + " " + format1(mc.player.getZ()), 6, hy, 0xFFFFFFFF, true); hy += 11; }
             }
             if (ON[0]) {
                 if (hudSpeed) {
                     Vec3 velocity = mc.player.getDeltaMovement();
                     double speed = Math.hypot(velocity.x, velocity.z) * 20.0;
-                    g.drawString(mc.font, String.format(Locale.ROOT, "Скорость: %.2f б/с", speed), 6, hy, visualColor, true);
+                    g.drawString(mc.font, "Скорость: " + format2(speed) + " б/с", 6, hy, visualColor, true);
                     hy += 11;
                 }
                 if (hudDirection) {
@@ -780,6 +781,21 @@ public class PupsVisualClient implements ClientModInitializer {
             }
         }
         mc.player.displayClientMessage(Component.literal("AutoSwap: предмет не найден в хотбаре"), true);
+    }
+
+    // Avoid Formatter/regex machinery in per-frame HUD text paths.
+    private static String format1(double value) {
+        long scaled = Math.round(value * 10.0);
+        long whole = scaled / 10L;
+        long fraction = Math.abs(scaled % 10L);
+        return whole + "." + fraction;
+    }
+
+    private static String format2(double value) {
+        long scaled = Math.round(value * 100.0);
+        long whole = scaled / 100L;
+        long fraction = Math.abs(scaled % 100L);
+        return whole + "." + (fraction < 10 ? "0" : "") + fraction;
     }
 
     private static void updateAspectRatio(Minecraft mc) {
@@ -1493,17 +1509,22 @@ public class PupsVisualClient implements ClientModInitializer {
         int minY = Math.min(y1, Math.min(y2, y3));
         int maxY = Math.max(y1, Math.max(y2, y3));
         for (int y = minY; y <= maxY; y++) {
-            double[] xs = new double[3];
+            double xa = 0.0, xb = 0.0;
             int count = 0;
-            int[] xx = {x1, x2, x3}, yy = {y1, y2, y3};
-            for (int i = 0; i < 3; i++) {
-                int j = (i + 1) % 3;
-                if ((yy[i] <= y && yy[j] > y) || (yy[j] <= y && yy[i] > y)) {
-                    xs[count++] = xx[i] + (double)(y - yy[i]) * (xx[j] - xx[i]) / (yy[j] - yy[i]);
-                }
+            if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
+                xa = x1 + (double)(y - y1) * (x2 - x1) / (y2 - y1);
+                count++;
             }
-            if (count == 2) g.fill((int)Math.floor(Math.min(xs[0], xs[1])), y,
-                    (int)Math.ceil(Math.max(xs[0], xs[1])) + 1, y + 1, color);
+            if ((y2 <= y && y3 > y) || (y3 <= y && y2 > y)) {
+                double value = x2 + (double)(y - y2) * (x3 - x2) / (y3 - y2);
+                if (count++ == 0) xa = value; else xb = value;
+            }
+            if ((y3 <= y && y1 > y) || (y1 <= y && y3 > y)) {
+                double value = x3 + (double)(y - y3) * (x1 - x3) / (y1 - y3);
+                if (count++ == 0) xa = value; else xb = value;
+            }
+            if (count == 2) g.fill((int)Math.floor(Math.min(xa, xb)), y,
+                    (int)Math.ceil(Math.max(xa, xb)) + 1, y + 1, color);
         }
     }
 
@@ -1531,28 +1552,30 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(rx - r, ry - 1, rx + r, ry + 1, 0x44FFFFFF);
         g.drawCenteredString(mc.font, "N", rx, ry-r-8, 0xFFFFFFFF);
         g.fill(rx - 2, ry - 2, rx + 2, ry + 2, 0xFF65B8FF);
+        float yaw = (float)Math.toRadians(mc.player.getYRot());
+        float radarSin = (float)Math.sin(yaw), radarCos = (float)Math.cos(yaw);
+        double playerX = mc.player.getX(), playerZ = mc.player.getZ();
         for (LivingEntity entity : cachedVisualEntities) {
             if (entity == mc.player || !entity.isAlive()) continue;
             if (entity instanceof Player player) {
                 if (!player.isSpectator()) {
-                    drawRadarDot(g, mc, player.getX(), player.getZ(), rx, ry, r,
-                            isFriend(player) ? 0xFF55FF88 : 0xFFFF5555, 2);
+                    drawRadarDot(g, player.getX(), player.getZ(), playerX, playerZ, rx, ry, r,
+                            radarSin, radarCos, isFriend(player) ? 0xFF55FF88 : 0xFFFF5555, 2);
                 }
             } else {
-                drawRadarDot(g, mc, entity.getX(), entity.getZ(), rx, ry, r, 0xFFFFAA55, 1);
+                drawRadarDot(g, entity.getX(), entity.getZ(), playerX, playerZ, rx, ry, r,
+                        radarSin, radarCos, 0xFFFFAA55, 1);
             }
         }
     }
 
-    private static void drawRadarDot(GuiGraphics g, Minecraft mc, double wx, double wz, int rx, int ry, int r, int col, int size) {
-        double dx = wx - mc.player.getX();
-        double dz = wz - mc.player.getZ();
-        if (Math.hypot(dx, dz) > radarRange) return;
-        float yaw = (float) Math.toRadians(mc.player.getYRot());
-        float sin = (float) Math.sin(yaw);
-        float cos = (float) Math.cos(yaw);
-        int px = rx + (int) ((-dx * cos - dz * sin) / radarRange * r);
-        int py = ry + (int) ((-dx * sin + dz * cos) / radarRange * r);
+    private static void drawRadarDot(GuiGraphics g, double wx, double wz, double playerX, double playerZ,
+                                     int rx, int ry, int r, float sin, float cos, int col, int size) {
+        double dx = wx - playerX;
+        double dz = wz - playerZ;
+        if (dx * dx + dz * dz > radarRange * radarRange) return;
+        int px = rx + (int)((-dx * cos - dz * sin) / radarRange * r);
+        int py = ry + (int)((-dx * sin + dz * cos) / radarRange * r);
         g.fill(px - size, py - size, px + size, py + size, col);
     }
 
@@ -1583,7 +1606,9 @@ public class PupsVisualClient implements ClientModInitializer {
         if (depth <= 0.1) return null;
         int sx = (int)(width / 2.0 + ((dx * rightX + dy * rightY + dz * rightZ) / depth) * projectionScale);
         int sy = (int)(height / 2.0 - ((dx * upX + dy * upY + dz * upZ) / depth) * projectionScale);
-        return new int[]{sx, sy};
+        PROJECTED_POINT[0] = sx;
+        PROJECTED_POINT[1] = sy;
+        return PROJECTED_POINT;
     }
 
     private static void drawKeystrokes(GuiGraphics g, Minecraft mc, int w, int h) {
@@ -1640,12 +1665,15 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static void drawTargetBrackets(GuiGraphics g, Minecraft mc, LivingEntity entity, int w, int h, int color) {
         int[] top = screenPos(mc, entity.getX(), entity.getY() + entity.getBbHeight() + 0.12, entity.getZ(), w, h);
+        if (top == null) return;
+        int topX = top[0], topY = top[1];
         int[] bottom = screenPos(mc, entity.getX(), entity.getY() + 0.05, entity.getZ(), w, h);
-        if (top == null || bottom == null) return;
-        int height = Math.max(12, Math.abs(bottom[1] - top[1]));
+        if (bottom == null) return;
+        int bottomY = bottom[1];
+        int height = Math.max(12, Math.abs(bottomY - topY));
         int width = Math.max(10, (int)(height * 0.42));
-        int x1 = top[0] - width/2, x2 = top[0] + width/2;
-        int y1 = Math.min(top[1], bottom[1]), y2 = Math.max(top[1], bottom[1]);
+        int x1 = topX - width/2, x2 = topX + width/2;
+        int y1 = Math.min(topY, bottomY), y2 = Math.max(topY, bottomY);
         int c = Math.max(5, Math.min(14, width/3));
         drawLine(g,x1,y1,x1+c,y1,color); drawLine(g,x1,y1,x1,y1+c,color);
         drawLine(g,x2-c,y1,x2,y1,color); drawLine(g,x2,y1,x2,y1+c,color);
@@ -1659,16 +1687,17 @@ public class PupsVisualClient implements ClientModInitializer {
         if (target == null || !target.isAlive()) return;
         drawTargetBrackets(g, mc, target, w, h, 0xFFFFFFFF);
         int[] head = screenPos(mc, target.getX(), target.getY() + target.getBbHeight() + 0.12, target.getZ(), w, h);
+        int headX = head == null ? 0 : head[0], headY = head == null ? 0 : head[1];
         int[] feet = screenPos(mc, target.getX(), target.getY() + 0.05, target.getZ(), w, h);
         if (head != null && feet != null) {
-            int top = Math.min(head[1], feet[1]), bottom = Math.max(head[1], feet[1]);
+            int top = Math.min(headY, feet[1]), bottom = Math.max(headY, feet[1]);
             int half = Math.max(9, Math.abs(bottom - top) / 4);
-            int left = head[0] - half, right = head[0] + half;
+            int left = headX - half, right = headX + half;
             int midY = (top + bottom) / 2;
             int c = 0xFFFFD65A;
             // Four outward arrow notches make the target square clearly visible.
             drawLine(g, left - 5, midY, left, midY, c); drawLine(g, right, midY, right + 5, midY, c);
-            drawLine(g, head[0], top - 5, head[0], top, c); drawLine(g, head[0], bottom, head[0], bottom + 5, c);
+            drawLine(g, headX, top - 5, headX, top, c); drawLine(g, headX, bottom, headX, bottom + 5, c);
         }
         double dist = mc.player.distanceTo(target);
         int tx = w - 160;
@@ -1678,7 +1707,7 @@ public class PupsVisualClient implements ClientModInitializer {
         g.fill(tx, ty + 49, tx + 150, ty + 50, 0xFFB65CFF);
         g.fill(tx, ty, tx + 3, ty + 50, 0xFFFF5555);
         g.drawString(mc.font, target.getName().getString(), tx + 8, ty + 6, 0xFFFFFFFF, true);
-        g.drawString(mc.font, String.format(Locale.ROOT, "Здоровье: %.1f Дистанция: %.1fм", target.getHealth(), dist), tx + 8, ty + 18, 0xFFAAAAAA, true);
+        g.drawString(mc.font, "Здоровье: " + format1(target.getHealth()) + " Дистанция: " + format1(dist) + "м", tx + 8, ty + 18, 0xFFAAAAAA, true);
         float ratio = target.getHealth() / Math.max(1.0f, target.getMaxHealth());
         g.fill(tx + 8, ty + 34, tx + 142, ty + 40, 0xFF333333);
         g.fill(tx + 8, ty + 34, tx + 8 + (int) (134 * ratio), ty + 40, 0xFF55FF55);
@@ -1693,15 +1722,17 @@ public class PupsVisualClient implements ClientModInitializer {
             if (e instanceof Player && !espPlayers) continue;
             if (!(e instanceof Player) && !espMobs) continue;
             int[] hd = screenPos(mc, e.getX(), e.getY() + e.getBbHeight() + 0.15, e.getZ(), w, h);
-            int[] ft = screenPos(mc, e.getX(), e.getY(), e.getZ(), w, h);
             if (hd == null) continue;
+            int headX = hd[0], headY = hd[1];
+            int[] ft = screenPos(mc, e.getX(), e.getY(), e.getZ(), w, h);
             if (ft == null) continue;
-            int bh = Math.max(12, Math.abs(ft[1] - hd[1]));
+            int footY = ft[1];
+            int bh = Math.max(12, Math.abs(footY - headY));
             int bw = Math.max(10, bh / 2);
-            int x1 = hd[0] - bw / 2;
-            int x2 = hd[0] + bw / 2;
-            int topY = Math.min(hd[1], ft[1]);
-            int bottomY = Math.max(hd[1], ft[1]);
+            int x1 = headX - bw / 2;
+            int x2 = headX + bw / 2;
+            int topY = Math.min(headY, footY);
+            int bottomY = Math.max(headY, footY);
             drawLine(g, x1, topY, x2, topY, visualColor);
             drawLine(g, x1, bottomY, x2, bottomY, visualColor);
             drawLine(g, x1, topY, x1, bottomY, visualColor);
@@ -2623,7 +2654,7 @@ final class SolarMantaRenderer {
         g.fill(cx - 4, cy + 23, cx + 5, cy + 25, blue);
 
         if (particles) {
-            for (int i = 0; i < 24; i++) {
+            for (int i = 0; i < 12; i++) {
                 double phase = time * 0.8 + i * 2.399963229728653;
                 double radius = 13 + (i % 6) * 4;
                 int px = cx + (int)(Math.cos(phase) * radius);
