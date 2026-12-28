@@ -47,7 +47,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static final String[] NAMES = {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
-        "Анимация удара", "Килл-аура", "Аир-стак", "Помощник сервера",
+        "Анимация удара", "Attack Aura", "Аир-стак", "Помощник сервера",
         "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows", "Optimizer"
     };
 
@@ -60,14 +60,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double gammaValue = 100.0;
     public static double espRange = 60.0;
     public static double fastExpRadius = 8.0;
-    public static double kaRange = 3.5;
-    public static double kaFov = 360.0;
-    public static double kaCharge = 0.9;
-    public static int kaTarget = 0;
-    public static boolean kaSwing = true;
-    public static boolean kaNoEat = true;
-    public static boolean kaNoWalls = true;
-    public static boolean kaCritOnly = false;
+    public static double kaRange = 4.5;
     public static boolean tagsEnabled = false;
     public static boolean autoSwapEnabled = false;
     private static String lastHeldCategory = "";
@@ -259,7 +252,7 @@ public class PupsVisualClient implements ClientModInitializer {
     private static final String[] SHORT_NAMES = {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
-        "Swing Animation", "KillAura", "Air Stuck", "Server Helper",
+        "Swing Animation", "Attack Aura", "Air Stuck", "Server Helper",
         "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows", "Optimizer"
     };
 
@@ -420,8 +413,7 @@ public class PupsVisualClient implements ClientModInitializer {
                     if (target != null) {
                         // HolyTime-style aim is the only rotation path. It changes view angles,
                         // never player position or velocity; AirStuck owns movement state below.
-                        HolyTimeRotationController.rotate(client.player, target, maceAssistAuraAim && maceSlotSelected);
-                        attackAuraTarget(client, target);
+                        rotateAttackAura(client, target);
                     }
                 }
                 if (ON[14] || ON[15]) runPvPAssist(client);
@@ -512,7 +504,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[5]) drawEsp(g, mc, w, h);
             if (ON[8]) drawTargetHud(g, mc, w, h);
             if (ON[15] || ON[11]) drawAimGuide(g, mc, w, h);
-            if (ON[11]) g.drawString(mc.font, "Килл-аура: ВКЛ", 6, h - 34, 0xFF55FF55, true);
+            if (ON[11]) g.drawString(mc.font, "Attack Aura: ВКЛ", 6, h - 34, 0xFF55FF55, true);
             if (ON[12]) g.drawString(mc.font, "Аир-стак [X]: ВКЛ", 6, h - 22, 0xFFFF55FF, true);
             if (ON[14]) g.drawString(mc.font, "Trigger Trainer: " + triggerTrainerStatus, 6, h - 46, 0xFFFFAA55, true);
             if (ON[15]) g.drawString(mc.font, "Aim Assist: ВКЛ (3 блока, быстрый)", 6, h - 58, 0xFF55FFFF, true);
@@ -950,71 +942,50 @@ public class PupsVisualClient implements ClientModInitializer {
     }
 
     /**
-     * Адаптированная логика выбора цели по мотивам Nebula AttackAura.
-     * Не является оригинальным исходником Nebula: использует API текущего PupsVisualClient.
+     * Attack Aura adapted from the supplied Rotation-Combined source.
+     * Training-only: selects non-player living entities and rotates the local view.
+     * It deliberately does not attack players or send attack packets.
      */
     private static LivingEntity findTarget(Minecraft mc) {
         if (mc.player == null || mc.level == null || mc.screen != null) return null;
-        if (kaNoEat && mc.player.isUsingItem()
-                && mc.player.getUseItem().getUseAnimation() == ItemUseAnimation.EAT) return null;
-
         LivingEntity best = null;
-        double bestDistance = Math.max(0.1, effectiveAuraAttackRange());
-        double bestAngle = Double.MAX_VALUE;
-        Vec3 eye = mc.player.getEyePosition();
-        Vec3 look = mc.player.getViewVector(1.0f).normalize();
-        double halfFov = Math.max(1.0, Math.min(360.0, kaFov)) * 0.5;
-
+        double bestDistanceSqr = Math.max(1.0, kaRange * kaRange);
         for (LivingEntity entity : mc.level.getEntitiesOfClass(
-                LivingEntity.class, mc.player.getBoundingBox().inflate(kaRange))) {
-            if (!isValidAuraTarget(mc, entity)) continue;
-
-            double distance = auraReachDistance(mc.player, entity);
-            if (distance >= effectiveAuraAttackRange()) continue;
-            if (kaNoWalls && !mc.player.hasLineOfSight(entity)) continue;
-
-            Vec3 toTarget = entity.getBoundingBox().getCenter().subtract(eye);
-            if (toTarget.lengthSqr() < 1.0E-6) continue;
-            double angle;
-            if (kaFov >= 359.9) {
-                // Свободный режим: полный обзор, выбор ближайшей валидной цели.
-                angle = 0.0;
-            } else {
-                double dot = Math.max(-1.0, Math.min(1.0, look.dot(toTarget.normalize())));
-                angle = Math.toDegrees(Math.acos(dot));
-                if (angle > halfFov) continue;
-            }
-
-            // Приоритет: ближайшая цель; при равной дистанции — меньший угол.
-            if (distance < bestDistance || (Math.abs(distance - bestDistance) < 0.05 && angle < bestAngle)) {
+                LivingEntity.class, mc.player.getBoundingBox().inflate(kaRange),
+                candidate -> candidate != mc.player
+                        && !(candidate instanceof Player)
+                        && candidate.isAlive()
+                        && !candidate.isRemoved())) {
+            double distanceSqr = mc.player.distanceToSqr(entity);
+            if (distanceSqr <= bestDistanceSqr) {
+                bestDistanceSqr = distanceSqr;
                 best = entity;
-                bestDistance = distance;
-                bestAngle = angle;
             }
         }
         return best;
     }
 
-    private static boolean isValidAuraTarget(Minecraft mc, LivingEntity entity) {
-        if (mc.player == null || entity == null || entity == mc.player) return false;
-        if (!entity.isAlive() || entity.isSpectator() || isFriend(entity)) return false;
-        if (kaTarget == 1 && !(entity instanceof Player)) return false;
-        if (kaTarget == 2 && entity instanceof Player) return false;
-        return true;
-    }
+    private static void rotateAttackAura(Minecraft mc, LivingEntity entity) {
+        if (mc.player == null || entity == null || !entity.isAlive()) return;
+        net.minecraft.world.phys.AABB box = entity.getBoundingBox().contract(
+                Math.min(entity.getBbWidth() * 0.16, 0.09),
+                Math.min(entity.getBbHeight() * 0.10, 0.15),
+                Math.min(entity.getBbWidth() * 0.16, 0.09));
+        Vec3 eyePos = mc.player.getEyePosition();
+        Vec3 velocity = entity.getDeltaMovement().scale(0.15);
+        double tx = clamp(entity.getX() + velocity.x, box.minX, box.maxX);
+        double ty = clamp(entity.getY() + entity.getBbHeight() * 0.66 + velocity.y, box.minY, box.maxY);
+        double tz = clamp(entity.getZ() + velocity.z, box.minZ, box.maxZ);
+        Vec3 delta = new Vec3(tx, ty, tz).subtract(eyePos);
+        if (delta.lengthSqr() < 1.0E-8) return;
 
-    // Nebula AttackAura.effectiveAttackRange(): minimum attack range is 3 blocks.
-    private static double effectiveAuraAttackRange() {
-        return Math.max(3.0, kaRange);
-    }
-
-    private static double auraReachDistance(Player player, LivingEntity entity) {
-        Vec3 eye = player.getEyePosition();
-        net.minecraft.world.phys.AABB box = entity.getBoundingBox();
-        double x = clamp(eye.x, box.minX, box.maxX);
-        double y = clamp(eye.y, box.minY, box.maxY);
-        double z = clamp(eye.z, box.minZ, box.maxZ);
-        return eye.distanceTo(new Vec3(x, y, z));
+        float desiredYaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+        float desiredPitch = Mth.clamp((float) -Math.toDegrees(
+                Math.atan2(delta.y, Math.hypot(delta.x, delta.z))), -89.0f, 89.0f);
+        float yawDelta = Mth.wrapDegrees(desiredYaw - mc.player.getYRot());
+        float pitchDelta = desiredPitch - mc.player.getXRot();
+        mc.player.setYRot(Mth.wrapDegrees(mc.player.getYRot() + Mth.clamp(yawDelta, -12.0f, 12.0f)));
+        mc.player.setXRot(Mth.clamp(mc.player.getXRot() + Mth.clamp(pitchDelta, -9.0f, 9.0f), -89.0f, 89.0f));
     }
 
     // PvPAssist integration: nearest-player selection, soft aim and critical-hit trainer.
@@ -1036,7 +1007,7 @@ public class PupsVisualClient implements ClientModInitializer {
             return;
         }
 
-        // KillAura owns rotation while active; AimAssist must not overwrite HolyTime angles.
+        // Attack Aura owns rotation while active; AimAssist must not overwrite its angles.
         if (ON[15] && !ON[11]) {
             aimGuideTarget = targetPlayer;
             aimGuideVisible = true;
@@ -1112,25 +1083,6 @@ public class PupsVisualClient implements ClientModInitializer {
                 && !player.isInWater()
                 && !player.isPassenger()
                 && !player.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
-    }
-
-    private static void attackAuraTarget(Minecraft mc, LivingEntity target) {
-        if (mc.player == null || mc.gameMode == null || target == null || !target.isAlive()) return;
-        if (!isValidAuraTarget(mc, target)) return;
-        if (kaNoWalls && !mc.player.hasLineOfSight(target)) return;
-        Vec3 aimVector = target.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
-        if (aimVector.lengthSqr() < 1.0E-6) return;
-        double facing = mc.player.getViewVector(1.0f).normalize().dot(aimVector.normalize());
-        if (facing < Math.cos(Math.toRadians(18.0))) return;
-        if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
-        if (ON[16] && maceDamageBoost && maceSlotSelected && mc.player.fallDistance < 8.0f) return;
-        if (mc.player.getAttackStrengthScale(0.5F) < kaCharge) return;
-        // Respect vanilla attack cooldown; do not spam interaction packets.
-        if (mc.player.getAttackStrengthScale(0.5F) < Math.max(0.9f, (float) kaCharge)) return;
-
-        mc.gameMode.attack(mc.player, target);
-        if (kaSwing) mc.player.swing(InteractionHand.MAIN_HAND);
-        mc.player.resetAttackStrengthTicker();
     }
 
     private static void updateCriticalTrainer(Minecraft mc, Player target) {
@@ -2126,42 +2078,24 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static class AttackAuraSettings extends Screen {
         private final Screen parent;
-        AttackAuraSettings(Screen parent) { super(Component.literal("Настройки килл-ауры")); this.parent = parent; }
+        AttackAuraSettings(Screen parent) { super(Component.literal("Настройки Attack Aura")); this.parent = parent; }
         @Override protected void init() {
-            int x = width / 2 - 150, y = 52;
-            addRenderableWidget(Button.builder(Component.literal("Ротация: HolyTime (единственная)"), b -> {})
-                    .bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Дальность: " + fmt(kaRange)), b -> {
-                kaRange = kaRange >= 3.5 ? 3.0 : Math.min(3.5, kaRange + 0.25);
-                b.setMessage(Component.literal("Дальность: " + fmt(kaRange)));
-            }).bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Тип целей: " + tgtName()), b -> {
-                kaTarget = (kaTarget + 1) % 3; b.setMessage(Component.literal("Тип целей: " + tgtName()));
-            }).bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Угол обзора: " + (int) kaFov), b -> {
-                kaFov = kaFov >= 360 ? 60 : kaFov + 60; b.setMessage(Component.literal("Угол обзора: " + (int) kaFov));
-            }).bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Заряд удара: " + fmt(kaCharge)), b -> {
-                kaCharge = kaCharge >= 1.0 ? 0.90 : Math.min(1.0, kaCharge + 0.02);
-                b.setMessage(Component.literal("Заряд удара: " + fmt(kaCharge)));
-            }).bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> {
-                kaCritOnly = !kaCritOnly; b.setMessage(Component.literal("Только криты: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Анимация удара: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")), b -> {
-                kaSwing = !kaSwing; b.setMessage(Component.literal("Анимация удара: " + (kaSwing ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")), b -> {
-                kaNoEat = !kaNoEat; b.setMessage(Component.literal("Не бить при еде: " + (kaNoEat ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x, y, 300, 22).build()); y += 28;
-            addRenderableWidget(Button.builder(Component.literal("Проверка видимости: " + (kaNoWalls ? "ВКЛ" : "ВЫКЛ")), b -> {
-                kaNoWalls = !kaNoWalls; b.setMessage(Component.literal("Проверка видимости: " + (kaNoWalls ? "ВКЛ" : "ВЫКЛ")));
-            }).bounds(x, y, 300, 22).build()); y += 28;
+            int x = width / 2 - 150, y = 72;
+            addRenderableWidget(Button.builder(Component.literal("Режим: плавная ротация (без автоатаки)"), b -> {})
+                    .bounds(x, y, 300, 24).build()); y += 34;
+            addRenderableWidget(Button.builder(Component.literal("Радиус поиска: " + fmt(kaRange)), b -> {
+                kaRange = kaRange >= 6.0 ? 2.5 : Math.min(6.0, kaRange + 0.5);
+                b.setMessage(Component.literal("Радиус поиска: " + fmt(kaRange)));
+            }).bounds(x, y, 300, 24).build()); y += 34;
+            addRenderableWidget(Button.builder(Component.literal("Скорость поворота: 12° / 9° за тик"), b -> {})
+                    .bounds(x, y, 300, 24).build()); y += 34;
+            addRenderableWidget(Button.builder(Component.literal("Предсказание движения: 0.15"), b -> {})
+                    .bounds(x, y, 300, 24).build()); y += 42;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
-                    .bounds(x, Math.min(y, height - 42), 300, 22).build());
+                    .bounds(x, Math.min(y, height - 42), 300, 24).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
-            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Единая ротация HolyTime • без переключения режимов");
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Training rotation • nearest non-player entity");
             super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
@@ -2318,7 +2252,7 @@ public class PupsVisualClient implements ClientModInitializer {
             addMaceToggle(x, y, "Усиление урона / ожидание падения", 0); y += 27;
             addMaceToggle(x, y, "Автоматически брать булаву", 1); y += 27;
             addMaceToggle(x, y, "Оставлять булаву после приземления", 2); y += 27;
-            addMaceToggle(x, y, "Помощь наведению KillAura", 3); y += 27;
+            addMaceToggle(x, y, "Помощь наведению Attack Aura", 3); y += 27;
             addMaceToggle(x, y, "Проверять препятствие сверху", 4); y += 30;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
                     .bounds(x, Math.min(y, height - 42), 300, 22).build());
@@ -2358,8 +2292,7 @@ public class PupsVisualClient implements ClientModInitializer {
 
     private static String autoSwapModeName() { return switch(autoSwapMode) { case 1 -> "Мечи"; case 2 -> "Тотемы"; case 3 -> "Эндер-жемчуг"; case 4 -> "Щиты"; case 5 -> "Талисманы/сферы"; case 6 -> "Любой предмет"; default -> "Тот же тип предмета"; }; }
     private static String fmt(double v) { return String.format(Locale.ROOT, "%.1f", v); }
-    private static String tgtName() { return kaTarget == 0 ? "Все" : kaTarget == 1 ? "Игроки" : "Мобы"; }
-    private static String colName() { return switch(chColor) { case 1 -> "Зелёный"; case 2 -> "Красный"; case 3 -> "Белый"; case 4 -> "Жёлтый"; default -> "Голубой"; }; }
+        private static String colName() { return switch(chColor) { case 1 -> "Зелёный"; case 2 -> "Красный"; case 3 -> "Белый"; case 4 -> "Жёлтый"; default -> "Голубой"; }; }
     private static String styleName() { return chStyle == 1 ? "Точка" : chStyle == 2 ? "Круг" : "Крест"; }
     private static String styleNameRu() { return styleName(); }
 
