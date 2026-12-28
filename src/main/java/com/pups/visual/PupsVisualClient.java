@@ -48,13 +48,13 @@ public class PupsVisualClient implements ClientModInitializer {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
         "Анимация удара", "Attack Aura", "Аир-стак", "Помощник сервера",
-        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows", "Optimizer"
+        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows", "Optimizer", "Aspect Ratio"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true, false, false, false, false, false, false, false, false, false, false
+        true, false, false, true, false, false, false, false, false, false, false, false, false, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -64,6 +64,27 @@ public class PupsVisualClient implements ClientModInitializer {
     public static boolean kaCritOnly = true;
     public static boolean tagsEnabled = false;
     public static boolean autoSwapEnabled = false;
+
+    // Quick AutoSwap from the supplied standalone module (G by default).
+    // Mode 0 selects a named sphere; mode 1 selects a totem.
+    private static KeyMapping quickSwapKey;
+    private static int quickSwapMode = 0;
+    private static String quickSphereName = "Сфера";
+
+    // Animated aspect-ratio presets. A render mixin must consume
+    // getProjectionStretch() to alter the actual world projection.
+    private static KeyMapping aspectRatioKey;
+    private static final String[] ASPECT_PRESET_NAMES = {
+        "21:9", "16:9", "16:10", "4:3", "5:4", "1:1", "9:16", "Custom"
+    };
+    private static final float[] ASPECT_PRESET_VALUES = {
+        21.0f / 9.0f, 16.0f / 9.0f, 16.0f / 10.0f, 4.0f / 3.0f,
+        5.0f / 4.0f, 1.0f, 9.0f / 16.0f, 4.0f / 3.0f
+    };
+    private static int aspectPreset = 3;
+    private static float customAspectRatio = 16.0f / 9.0f;
+    private static float currentAspectRatio = -1.0f;
+    private static long aspectLastUpdateNanos = 0L;
     private static String lastHeldCategory = "";
     public static int autoSwapMode = 0; // 0 same category, 1 swords, 2 totem, 3 pearls, 4 shield, 5 talisman/sphere, 6 any
     public static boolean autoMace = false;
@@ -254,7 +275,7 @@ public class PupsVisualClient implements ClientModInitializer {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
         "Swing Animation", "Attack Aura", "Air Stuck", "Server Helper",
-        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows", "Optimizer"
+        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows", "Optimizer", "Aspect Ratio"
     };
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
@@ -287,6 +308,12 @@ public class PupsVisualClient implements ClientModInitializer {
         );
         guiKey = reg("clickgui", cat);
         menuKey = reg("minimenu", cat);
+        quickSwapKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+            "key.pupsvisual.quickswap", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, cat
+        ));
+        aspectRatioKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+            "key.pupsvisual.aspectratio", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, cat
+        ));
         ClientSendMessageEvents.ALLOW_CHAT.register(this::onChat);
         loadFriends();
         loadLocalProfiles();
@@ -294,6 +321,15 @@ public class PupsVisualClient implements ClientModInitializer {
         PupsModuleRewrites.initialize();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (quickSwapKey.consumeClick()) quickSwapSelectedItem(client);
+            while (aspectRatioKey.consumeClick()) {
+                if (ON[24]) {
+                    aspectPreset = (aspectPreset + 1) % ASPECT_PRESET_NAMES.length;
+                    if (client.player != null)
+                        client.player.displayClientMessage(Component.literal("Aspect Ratio: " + getAspectPresetName()), true);
+                }
+            }
+            updateAspectRatio(client);
             // Replace the vanilla title screen with the PupsVisual branded menu.
             if (client.screen instanceof net.minecraft.client.gui.screens.TitleScreen) {
                 client.setScreen(new BrandMainMenu());
@@ -409,14 +445,12 @@ public class PupsVisualClient implements ClientModInitializer {
             if (client.screen == null) {
                 if (ON[11]) {
                     target = findTarget(client);
-                    aimGuideTarget = target;
-                    aimGuideVisible = target != null;
-                    if (target != null) {
-                        // HolyTime-style aim is the only rotation path. It changes view angles,
-                        // never player position or velocity; AirStuck owns movement state below.
-                        rotateAttackAura(client, target);
-                        attackAuraTarget(client, target);
-                    }
+                    // Free mode: do not touch camera yaw/pitch and do not require
+                    // the target to be under the crosshair. Attack the nearest valid
+                    // entity in range; the server still applies its own hit validation.
+                    aimGuideTarget = null;
+                    aimGuideVisible = false;
+                    if (target != null) attackAuraTarget(client, target);
                 }
                 if (ON[14] || ON[15]) runPvPAssist(client);
                 else {
@@ -667,6 +701,7 @@ public class PupsVisualClient implements ClientModInitializer {
         else if (name.equals("autoswap")) { autoSwapEnabled = !autoSwapEnabled; ON[21] = autoSwapEnabled; }
         else if (name.equals("arrows") || name.equals("стрелки")) flip(22);
         else if (name.equals("optimizer")) flip(23);
+        else if (name.equals("aspectratio")) flip(24);
     }
         private static void selectSlot(Player p, int i) {
         try {
@@ -718,6 +753,54 @@ public class PupsVisualClient implements ClientModInitializer {
             }
         }
         if (mc.player != null) mc.player.displayClientMessage(Component.literal("Предмет не найден: " + name), false);
+    }
+
+    private static void quickSwapSelectedItem(Minecraft mc) {
+        if (mc.player == null) return;
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack stack = mc.player.getInventory().getItem(slot);
+            if (stack.isEmpty()) continue;
+            boolean matches = quickSwapMode == 1
+                    ? stack.is(Items.TOTEM_OF_UNDYING)
+                    : stack.getHoverName().getString().toLowerCase(Locale.ROOT)
+                            .contains(quickSphereName.toLowerCase(Locale.ROOT));
+            if (matches) {
+                selectSlot(mc.player, slot);
+                mc.player.displayClientMessage(Component.literal(
+                        "AutoSwap: " + (quickSwapMode == 1 ? "TOTEM" : quickSphereName) + " выбрано"), true);
+                return;
+            }
+        }
+        mc.player.displayClientMessage(Component.literal("AutoSwap: предмет не найден в хотбаре"), true);
+    }
+
+    private static void updateAspectRatio(Minecraft mc) {
+        if (mc.getWindow() == null) return;
+        long now = System.nanoTime();
+        float windowRatio = (float) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
+        if (currentAspectRatio <= 0.0f) currentAspectRatio = windowRatio;
+        if (aspectLastUpdateNanos == 0L) aspectLastUpdateNanos = now;
+        float delta = Math.min(0.1f, (now - aspectLastUpdateNanos) / 1_000_000_000.0f);
+        aspectLastUpdateNanos = now;
+        float target = aspectPreset == ASPECT_PRESET_VALUES.length - 1
+                ? customAspectRatio : ASPECT_PRESET_VALUES[aspectPreset];
+        float blend = 1.0f - (float)Math.exp(-delta / 0.16f);
+        currentAspectRatio += (target - currentAspectRatio) * blend;
+    }
+
+    private static String getAspectPresetName() {
+        return ASPECT_PRESET_NAMES[aspectPreset];
+    }
+
+    public static void setCustomAspectRatio(float ratio) {
+        if (Float.isFinite(ratio)) customAspectRatio = Math.max(0.4f, Math.min(3.2f, ratio));
+    }
+
+    public static float getProjectionStretch() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getWindow() == null || currentAspectRatio <= 0.0f) return 1.0f;
+        float actual = (float)mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
+        return actual / currentAspectRatio;
     }
 
     private static String itemCategory(ItemStack stack) {
@@ -998,11 +1081,6 @@ public class PupsVisualClient implements ClientModInitializer {
         if (mc.player.distanceTo(entity) > kaRange) return;
         if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
         if (mc.player.getAttackStrengthScale(0.5F) < 0.92F) return;
-
-        Vec3 toTarget = entity.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
-        if (toTarget.lengthSqr() < 1.0E-6) return;
-        double facing = mc.player.getViewVector(1.0F).normalize().dot(toTarget.normalize());
-        if (facing < 0.965) return; // wait until rotation is aligned
 
         mc.gameMode.attack(mc.player, entity);
         mc.player.swing(InteractionHand.MAIN_HAND);
@@ -1840,7 +1918,7 @@ public class PupsVisualClient implements ClientModInitializer {
         private static final int[][] GROUPS = {
             {11, 14, 15, 16},            // Combat
             {12},                         // Movement
-            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21, 22, 23}, // Visuals
+            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21, 22, 23, 24}, // Visuals
             {3, 4, 19},                   // Player
             {13}                          // Miscellaneous
         };
@@ -1862,7 +1940,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 6 -> "tracers"; case 7 -> "radar"; case 8 -> "targethud";
                 case 9 -> "crosshair"; case 10 -> "swinganim"; case 11 -> "attackaura";
                 case 12 -> "airstuck"; case 13 -> "serverhelper"; case 14 -> "triggerbot";
-                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; case 22 -> "arrows"; case 23 -> "optimizer"; default -> "";
+                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; case 22 -> "arrows"; case 23 -> "optimizer"; case 24 -> "aspectratio"; default -> "";
             };
         }
 
@@ -2080,9 +2158,12 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 20 -> { addToggle(x,y,"Показывать Tags",()->tagsEnabled,v->{tagsEnabled=v;ON[20]=v;}); y+=25;
                     addCycle(x,y,"Дальность Tags",()->fmt(espRange),()->espRange=espRange>=120?20:espRange+20); }
                 case 21 -> { addToggle(x,y,"Auto Swap",()->autoSwapEnabled,v->{autoSwapEnabled=v;ON[21]=v;}); y+=25;
-                    addCycle(x,y,"Что пополнять",()->autoSwapModeName(),()->autoSwapMode=(autoSwapMode+1)%7); }
+                    addCycle(x,y,"Что пополнять",()->autoSwapModeName(),()->autoSwapMode=(autoSwapMode+1)%7); y+=25;
+                    addCycle(x,y,"Быстрый выбор (G)",()->quickSwapMode==1?"Тотем":"Сфера",()->quickSwapMode=(quickSwapMode+1)%2); }
                 case 22 -> { addCycle(x,y,"Дистанция стрелок",()->arrowsDistance+" px",()->arrowsDistance=arrowsDistance>=150?35:arrowsDistance+10); y+=25;
                     addCycle(x,y,"Размер стрелок",()->arrowsSize+" px",()->arrowsSize=arrowsSize>=14?5:arrowsSize+1); }
+                case 24 -> { addCycle(x,y,"Пресет (Right Shift)",()->getAspectPresetName(),()->aspectPreset=(aspectPreset+1)%ASPECT_PRESET_NAMES.length); y+=25;
+                    addCycle(x,y,"Custom ratio",()->String.format(Locale.ROOT,"%.2f",customAspectRatio),()->{aspectPreset=ASPECT_PRESET_NAMES.length-1;setCustomAspectRatio(customAspectRatio>=3.0f?0.5f:customAspectRatio+0.25f);}); }
                 case 23 -> { addToggle(x,y,"Снижать частицы",()->optimizerParticles,v->{optimizerParticles=v;applyOptimizer(ON[23]);}); y+=25;
                     addToggle(x,y,"Убрать листву (нужен Mixin/resource pack)",()->optimizerFoliage,v->optimizerFoliage=v); y+=25;
                     addToggle(x,y,"Убрать траву (нужен Mixin/resource pack)",()->optimizerGrass,v->optimizerGrass=v); y+=25;
@@ -2110,15 +2191,15 @@ public class PupsVisualClient implements ClientModInitializer {
                 kaRange = kaRange >= 6.0 ? 2.5 : Math.min(6.0, kaRange + 0.5);
                 b.setMessage(Component.literal("Радиус поиска: " + fmt(kaRange)));
             }).bounds(x, y, 300, 24).build()); y += 34;
-            addRenderableWidget(Button.builder(Component.literal("Скорость поворота: 12° / 9° за тик"), b -> {})
+            addRenderableWidget(Button.builder(Component.literal("Режим: свободная автоатака (без наведения)"), b -> {})
                     .bounds(x, y, 300, 24).build()); y += 34;
-            addRenderableWidget(Button.builder(Component.literal("Предсказание движения: 0.15"), b -> {})
+            addRenderableWidget(Button.builder(Component.literal("Цель: ближайшая в радиусе"), b -> {})
                     .bounds(x, y, 300, 24).build()); y += 42;
             addRenderableWidget(Button.builder(Component.literal("Назад"), b -> Minecraft.getInstance().setScreen(parent))
                     .bounds(x, Math.min(y, height - 42), 300, 24).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
-            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Автоатака • критические удары по готовности");
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Свободная автоатака • камера не поворачивается");
             super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
