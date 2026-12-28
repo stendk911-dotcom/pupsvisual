@@ -61,6 +61,7 @@ public class PupsVisualClient implements ClientModInitializer {
     public static double espRange = 60.0;
     public static double fastExpRadius = 8.0;
     public static double kaRange = 4.5;
+    public static boolean kaCritOnly = true;
     public static boolean tagsEnabled = false;
     public static boolean autoSwapEnabled = false;
     private static String lastHeldCategory = "";
@@ -414,6 +415,7 @@ public class PupsVisualClient implements ClientModInitializer {
                         // HolyTime-style aim is the only rotation path. It changes view angles,
                         // never player position or velocity; AirStuck owns movement state below.
                         rotateAttackAura(client, target);
+                        attackAuraTarget(client, target);
                     }
                 }
                 if (ON[14] || ON[15]) runPvPAssist(client);
@@ -943,8 +945,7 @@ public class PupsVisualClient implements ClientModInitializer {
 
     /**
      * Attack Aura adapted from the supplied Rotation-Combined source.
-     * Training-only: selects non-player living entities and rotates the local view.
-     * It deliberately does not attack players or send attack packets.
+     * Selects the nearest valid living target (players and mobs), excluding friends.
      */
     private static LivingEntity findTarget(Minecraft mc) {
         if (mc.player == null || mc.level == null || mc.screen != null) return null;
@@ -953,9 +954,10 @@ public class PupsVisualClient implements ClientModInitializer {
         for (LivingEntity entity : mc.level.getEntitiesOfClass(
                 LivingEntity.class, mc.player.getBoundingBox().inflate(kaRange),
                 candidate -> candidate != mc.player
-                        && !(candidate instanceof Player)
                         && candidate.isAlive()
-                        && !candidate.isRemoved())) {
+                        && !candidate.isRemoved()
+                        && !candidate.isSpectator()
+                        && !isFriend(candidate))) {
             double distanceSqr = mc.player.distanceToSqr(entity);
             if (distanceSqr <= bestDistanceSqr) {
                 bestDistanceSqr = distanceSqr;
@@ -986,6 +988,25 @@ public class PupsVisualClient implements ClientModInitializer {
         float pitchDelta = desiredPitch - mc.player.getXRot();
         mc.player.setYRot(Mth.wrapDegrees(mc.player.getYRot() + Mth.clamp(yawDelta, -12.0f, 12.0f)));
         mc.player.setXRot(Mth.clamp(mc.player.getXRot() + Mth.clamp(pitchDelta, -9.0f, 9.0f), -89.0f, 89.0f));
+    }
+
+    /** Attack only when a vanilla critical hit is currently possible and cooldown is ready. */
+    private static void attackAuraTarget(Minecraft mc, LivingEntity entity) {
+        if (mc.player == null || mc.gameMode == null || entity == null || !entity.isAlive()) return;
+        if (entity.isSpectator() || isFriend(entity)) return;
+        if (mc.player.isUsingItem() || !mc.player.hasLineOfSight(entity)) return;
+        if (mc.player.distanceTo(entity) > kaRange) return;
+        if (kaCritOnly && !isCriticalHitReady(mc.player)) return;
+        if (mc.player.getAttackStrengthScale(0.5F) < 0.92F) return;
+
+        Vec3 toTarget = entity.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
+        if (toTarget.lengthSqr() < 1.0E-6) return;
+        double facing = mc.player.getViewVector(1.0F).normalize().dot(toTarget.normalize());
+        if (facing < 0.965) return; // wait until rotation is aligned
+
+        mc.gameMode.attack(mc.player, entity);
+        mc.player.swing(InteractionHand.MAIN_HAND);
+        mc.player.resetAttackStrengthTicker();
     }
 
     // PvPAssist integration: nearest-player selection, soft aim and critical-hit trainer.
@@ -2081,8 +2102,10 @@ public class PupsVisualClient implements ClientModInitializer {
         AttackAuraSettings(Screen parent) { super(Component.literal("Настройки Attack Aura")); this.parent = parent; }
         @Override protected void init() {
             int x = width / 2 - 150, y = 72;
-            addRenderableWidget(Button.builder(Component.literal("Режим: плавная ротация (без автоатаки)"), b -> {})
-                    .bounds(x, y, 300, 24).build()); y += 34;
+            addRenderableWidget(Button.builder(Component.literal("Только критические удары: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")), b -> {
+                kaCritOnly = !kaCritOnly;
+                b.setMessage(Component.literal("Только критические удары: " + (kaCritOnly ? "ВКЛ" : "ВЫКЛ")));
+            }).bounds(x, y, 300, 24).build()); y += 34;
             addRenderableWidget(Button.builder(Component.literal("Радиус поиска: " + fmt(kaRange)), b -> {
                 kaRange = kaRange >= 6.0 ? 2.5 : Math.min(6.0, kaRange + 0.5);
                 b.setMessage(Component.literal("Радиус поиска: " + fmt(kaRange)));
@@ -2095,7 +2118,7 @@ public class PupsVisualClient implements ClientModInitializer {
                     .bounds(x, Math.min(y, height - 42), 300, 24).build());
         }
         @Override public void render(GuiGraphics g, int mx, int my, float delta) {
-            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Training rotation • nearest non-player entity");
+            drawSettingsFrame(g, width, height, font, "COMBAT  /  ATTACK AURA", "Автоатака • критические удары по готовности");
             super.render(g, mx, my, delta);
         }
         @Override public boolean isPauseScreen() { return false; }
