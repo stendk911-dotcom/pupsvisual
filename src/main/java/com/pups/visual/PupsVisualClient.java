@@ -48,13 +48,13 @@ public class PupsVisualClient implements ClientModInitializer {
         "ХУД", "Водяной знак", "Список модулей", "Полная яркость", "Поиск опыта",
         "Подсветка сущностей", "Лучи", "Радар", "ХУД цели", "Прицел",
         "Анимация удара", "Attack Aura", "Аир-стак", "Помощник сервера",
-        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows", "Optimizer", "Aspect Ratio"
+        "Триггер-бот", "Аим-ассист", "Мейс-хелпер", "Клавиши", "Счётчик сущностей", "Быстрый опыт", "Tags", "Auto Swap", "Arrows", "Optimizer", "Aspect Ratio", "Solar Manta"
     };
 
     public static final boolean[] ON = {
         true, true, true, false, false,
         false, false, true, false, true,
-        true, false, false, true, false, false, false, false, false, false, false, false, false, false, false
+        true, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false
     };
 
     public static double gammaValue = 100.0;
@@ -281,7 +281,7 @@ public class PupsVisualClient implements ClientModInitializer {
         "HUD", "Watermark", "Module List", "Fullbright", "XP Finder",
         "ESP", "Tracers", "Radar", "Target HUD", "Crosshair",
         "Swing Animation", "Attack Aura", "Air Stuck", "Server Helper",
-        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows", "Optimizer", "Aspect Ratio"
+        "TriggerBot", "Aim Assist", "Mace Helper", "Keystrokes", "Entity Counter", "Fast XP", "Tags", "Auto Swap", "Arrows", "Optimizer", "Aspect Ratio", "Solar Manta"
     };
 
     private static KeyMapping reg(String n, KeyMapping.Category c) {
@@ -541,6 +541,7 @@ public class PupsVisualClient implements ClientModInitializer {
             if (ON[18]) drawEntityCounter(g, mc, w);
             if (ON[20] && tagsEnabled) drawPlayerTags(g, mc, w, h);
             if (ON[22]) drawArrows(g, mc, w, h);
+            if (ON[25]) drawSolarManta(g, w, h);
             if (ON[7]) drawRadar(g, mc, w, h);
             if (ON[6]) drawTracers(g, mc, w, h);
             if (ON[5]) drawEsp(g, mc, w, h);
@@ -1324,6 +1325,60 @@ public class PupsVisualClient implements ClientModInitializer {
         return 0xFF55FFFF;
     }
 
+    // Solar Manta: shader-free animated HUD rendering built from vanilla GuiGraphics fills.
+    private static int solarMantaStyle = 0;
+    private static boolean solarMantaParticles = true;
+    private static void mantaSegment(GuiGraphics g, double x1, double y1, double x2, double y2, int thickness, int color) {
+        double dx = x2 - x1, dy = y2 - y1;
+        int steps = Math.max(1, (int)Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 2.0));
+        for (int i = 0; i <= steps; i++) {
+            double t = i / (double)steps;
+            int x = (int)Math.round(x1 + dx * t), y = (int)Math.round(y1 + dy * t);
+            g.fill(x - thickness / 2, y - thickness / 2, x + (thickness + 1) / 2, y + (thickness + 1) / 2, color);
+        }
+    }
+    private static void drawSolarManta(GuiGraphics g, int w, int h) {
+        double time = System.nanoTime() * 1.0e-9;
+        double flap = Math.sin(time * (solarMantaStyle == 0 ? 2.2 : 3.4));
+        double cx = w * 0.78, cy = h * 0.34;
+        int glow = 0x443DDCFF, wing = 0xCC69DFFF, edge = 0xFFE0FBFF, body = 0xFFB7F5FF;
+        // Wing membranes are layered as short connected strips; no custom pipeline or shader is used.
+        for (int side : new int[]{-1, 1}) {
+            double px = cx, py = cy;
+            for (int i = 1; i <= 24; i++) {
+                double u = i / 24.0;
+                double x = cx + side * (u * 76.0);
+                double y = cy + Math.sin(u * Math.PI) * (8.0 + flap * 17.0) - u * flap * 9.0 + u * u * 13.0;
+                int thick = Math.max(2, (int)(8 * (1.0 - u * 0.72)));
+                mantaSegment(g, px, py, x, y, thick + 8, glow);
+                mantaSegment(g, px, py, x, y, thick, wing);
+                mantaSegment(g, px, py, x, y, 2, edge);
+                px = x; py = y;
+            }
+        }
+        // Head, central body and tapered tail.
+        g.fill((int)cx - 7, (int)cy - 9, (int)cx + 7, (int)cy + 18, body);
+        g.fill((int)cx - 4, (int)cy - 13, (int)cx + 4, (int)cy - 5, edge);
+        double tx = cx, ty = cy + 15;
+        for (int i = 1; i <= 18; i++) {
+            double u = i / 18.0;
+            double nx = cx + Math.sin(time * 2.0 - u * 3.0) * (3 + 8 * u);
+            double ny = cy + 15 + u * 54;
+            mantaSegment(g, tx, ty, nx, ny, Math.max(1, (int)(4 * (1-u))), 0xFF75D9FF);
+            tx = nx; ty = ny;
+        }
+        if (solarMantaParticles) {
+            for (int i = 0; i < 16; i++) {
+                double phase = (time * 0.35 + i * 0.137) % 1.0;
+                double side = (i % 2 == 0 ? -1 : 1);
+                int x = (int)(cx + side * (28 + 56 * phase) + Math.sin(time + i * 3.1) * 5);
+                int y = (int)(cy + 22 + phase * 58 + Math.cos(time * 1.7 + i) * 7);
+                int r = 1 + (i % 3 == 0 ? 1 : 0);
+                g.fill(x-r, y-r, x+r+1, y+r+1, 0xAA8DEBFF);
+            }
+        }
+    }
+
     private static void drawCross(GuiGraphics g, int w, int h) {
         int cx = w / 2;
         int cy = h / 2;
@@ -1942,7 +1997,7 @@ public class PupsVisualClient implements ClientModInitializer {
         private static final int[][] GROUPS = {
             {11, 14, 15, 16},            // Combat
             {12},                         // Movement
-            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21, 22, 23, 24}, // Visuals
+            {0, 1, 2, 5, 6, 7, 8, 9, 10, 17, 18, 20, 21, 22, 23, 24, 25}, // Visuals
             {3, 4, 19},                   // Player
             {13}                          // Miscellaneous
         };
@@ -1964,7 +2019,7 @@ public class PupsVisualClient implements ClientModInitializer {
                 case 6 -> "tracers"; case 7 -> "radar"; case 8 -> "targethud";
                 case 9 -> "crosshair"; case 10 -> "swinganim"; case 11 -> "attackaura";
                 case 12 -> "airstuck"; case 13 -> "serverhelper"; case 14 -> "triggerbot";
-                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; case 22 -> "arrows"; case 23 -> "optimizer"; case 24 -> "aspectratio"; default -> "";
+                case 15 -> "aimassist"; case 16 -> "macehelper"; case 17 -> "keystrokes"; case 18 -> "entitycounter"; case 19 -> "fastxp"; case 20 -> "tags"; case 21 -> "autoswap"; case 22 -> "arrows"; case 23 -> "optimizer"; case 24 -> "aspectratio"; case 25 -> "solarmanta"; default -> "";
             };
         }
 
@@ -2188,6 +2243,8 @@ public class PupsVisualClient implements ClientModInitializer {
                     addCycle(x,y,"Размер стрелок",()->arrowsSize+" px",()->arrowsSize=arrowsSize>=14?5:arrowsSize+1); }
                 case 24 -> { addCycle(x,y,"Пресет (Right Shift)",()->getAspectPresetName(),()->aspectPreset=(aspectPreset+1)%ASPECT_PRESET_NAMES.length); y+=25;
                     addCycle(x,y,"Custom ratio",()->String.format(Locale.ROOT,"%.2f",customAspectRatio),()->{aspectPreset=ASPECT_PRESET_NAMES.length-1;setCustomAspectRatio(customAspectRatio>=3.0f?0.5f:customAspectRatio+0.25f);}); }
+                case 25 -> { addCycle(x,y,"Стиль взмаха",()->solarMantaStyle==0?"Плавный":"Энергичный",()->solarMantaStyle=(solarMantaStyle+1)%2); y+=25;
+                    addToggle(x,y,"Частицы следа",()->solarMantaParticles,v->solarMantaParticles=v); }
                 case 23 -> { addToggle(x,y,"Снижать частицы",()->optimizerParticles,v->{optimizerParticles=v;applyOptimizer(ON[23]);}); y+=25;
                     addToggle(x,y,"Убрать листву (нужен Mixin/resource pack)",()->optimizerFoliage,v->optimizerFoliage=v); y+=25;
                     addToggle(x,y,"Убрать траву (нужен Mixin/resource pack)",()->optimizerGrass,v->optimizerGrass=v); y+=25;
