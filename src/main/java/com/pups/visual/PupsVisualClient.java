@@ -1,10 +1,10 @@
 /*
- * Durak DLC - updated single-file source archive
+ * PupsVisualClient - updated single-file source archive
  * Minecraft Fabric 1.21.11 / Java 21
  *
  * Updated wrapper; all 51 embedded Java source files are preserved unchanged.
- * Run: javac DurakClient_AllInOne_Updated.java
- * Then: java DurakClient_AllInOne_Updated extract [output-directory]
+ * Run: javac PupsVisualClient.java
+ * Then: java PupsVisualClient extract [output-directory]
  *
  * Extraction recreates the original package/folder structure exactly.
  * This is NOT a merged runnable Fabric mod: Java/Fabric requires separate
@@ -15,7 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 
-public final class DurakClient_AllInOne_Updated {
+public final class PupsVisualClient {
     private record Entry(String path, String data) {}
 
     private static final Entry[] SOURCES = {
@@ -3033,11 +3033,11 @@ public final class DurakClient_AllInOne_Updated {
 
     public static void main(String[] args) throws IOException {
         if (args.length == 0 || !args[0].equals("extract")) {
-            System.out.println("Durak DLC source archive: " + SOURCES.length + " Java files.");
-            System.out.println("Usage: java DurakClient_AllInOne_Updated extract [output-directory]");
+            System.out.println("PupsVisualClient source archive: " + SOURCES.length + " Java files.");
+            System.out.println("Usage: java PupsVisualClient extract [output-directory]");
             return;
         }
-        Path root = args.length >= 2 ? Path.of(args[1]) : Path.of("durakclient-src");
+        Path root = args.length >= 2 ? Path.of(args[1]) : Path.of("pupsvisualclient-src");
         for (Entry entry : SOURCES) {
             Path target = root.resolve(entry.path()).normalize();
             if (!target.startsWith(root.normalize())) {
