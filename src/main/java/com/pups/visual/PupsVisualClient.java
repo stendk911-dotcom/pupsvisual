@@ -1,10 +1,10 @@
 /*
- * Durak DLC - single-file source archive
+ * Durak DLC - updated single-file source archive
  * Minecraft Fabric 1.21.11 / Java 21
  *
- * This file preserves every Java source from the supplied ZIP as Base64.
- * Run: javac DurakClient_AllInOne.java
- * Then: java DurakClient_AllInOne extract [output-directory]
+ * Updated wrapper; all 51 embedded Java source files are preserved unchanged.
+ * Run: javac DurakClient_AllInOne_Updated.java
+ * Then: java DurakClient_AllInOne_Updated extract [output-directory]
  *
  * Extraction recreates the original package/folder structure exactly.
  * This is NOT a merged runnable Fabric mod: Java/Fabric requires separate
@@ -15,7 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 
-public final class DurakClient_AllInOne {
+public final class DurakClient_AllInOne_Updated {
     private record Entry(String path, String data) {}
 
     private static final Entry[] SOURCES = {
@@ -3034,7 +3034,7 @@ public final class DurakClient_AllInOne {
     public static void main(String[] args) throws IOException {
         if (args.length == 0 || !args[0].equals("extract")) {
             System.out.println("Durak DLC source archive: " + SOURCES.length + " Java files.");
-            System.out.println("Usage: java DurakClient_AllInOne extract [output-directory]");
+            System.out.println("Usage: java DurakClient_AllInOne_Updated extract [output-directory]");
             return;
         }
         Path root = args.length >= 2 ? Path.of(args[1]) : Path.of("durakclient-src");
