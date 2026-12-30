@@ -22,12 +22,14 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 }
 
+
 sourceSets {
     main {
-        java.srcDirs = ['java']
-        resources.srcDirs = ['resources']
+        java.srcDirs = ['src/main/java']
+        resources.srcDirs = ['src/main/resources']
     }
 }
+
 
 processResources {
     inputs.property 'version', project.version
