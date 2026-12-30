@@ -6,9 +6,6 @@
   "name": "Pups Visual",
   "description": "Pups Visual client for Minecraft 1.21.11",
   "environment": "client",
-  "mixins": [
-    "durakclient.mixins.json"
-  ],
   "entrypoints": {
     "client": [
       "durak.client.DurakClient"
