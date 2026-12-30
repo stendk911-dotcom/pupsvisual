@@ -15,7 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 
-public final class DurakClientSources {
+public final class PupsVisualClient {
     private record Entry(String path, String data) {}
 
     private static final Entry[] SOURCES = {
