@@ -1,15 +1,23 @@
+
 {
   "schemaVersion": 1,
   "id": "pupsvisual",
-  "version": "1.0.0",
+  "version": "${version}",
   "name": "Pups Visual",
+  "description": "Pups Visual client for Minecraft 1.21.11",
   "environment": "client",
+  "mixins": [
+    "durakclient.mixins.json"
+  ],
   "entrypoints": {
-    "client": ["com.pups.visual.PupsVisualClient"]
+    "client": [
+      "durak.client.DurakClient"
+    ]
   },
   "depends": {
-    "fabricloader": ">=0.16.0",
-    "fabric-api": "*",
-    "minecraft": "~1.21.11"
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
   }
 }
