@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "package": "durak.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "CameraMixin",
+    "EntityMixin",
+    "ClientPlayerEntityMixin",
+    "MinecraftClientAccessor",
+    "HeldItemRendererMixin",
+    "SkyRenderingMixin",
+    "FogRendererMixin",
+    "TextureManagerMixin",
+    "TextureTransformMixin",
+    "GlobalSettingsMixin",
+    "ItemStackMixin",
+    "GameRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
